@@ -1,0 +1,55 @@
+import type { CardDef, CardInst, GameState, PublicCard, PublicPlayer, PublicState, Seat } from "./types";
+
+function pubCard(card: CardInst, defs: Record<string, CardDef>): PublicCard {
+  return { ...card, def: defs[card.name] ?? defs[card.name.split(" // ")[0]] ?? null };
+}
+
+export function publicState(state: GameState, seat: Seat | null, version = 0): PublicState {
+  const players: PublicPlayer[] = state.players.map((p) => {
+    const self = seat === p.seat;
+    return {
+      seat: p.seat,
+      name: p.name,
+      connected: p.connected,
+      life: p.life,
+      poison: p.poison,
+      commanderDamage: p.commanderDamage,
+      mana: p.mana,
+      landsPlayed: p.landsPlayed,
+      extraLandDrops: p.extraLandDrops,
+      libraryCount: p.library.length,
+      handCount: p.hand.length,
+      hand: self ? p.hand.map((c) => pubCard(c, state.defs)) : null,
+      library: null,
+      battlefield: p.battlefield.map((c) => pubCard(c, state.defs)),
+      graveyard: p.graveyard.map((c) => pubCard(c, state.defs)),
+      exile: p.exile.map((c) => pubCard(c, state.defs)),
+      command: p.command.map((c) => pubCard(c, state.defs)),
+      commanderCasts: p.commanderCasts,
+      commanderKeys: p.commanderKeys,
+      deckName: p.deckName,
+      deckSubmitted: p.deckSubmitted,
+      keptHand: p.keptHand,
+      mulligans: p.mulligans,
+      mulliganDeclared: p.mulliganDeclared,
+      needsBottom: p.needsBottom,
+      lost: p.lost,
+      lossReason: p.lossReason,
+    };
+  });
+  const { players: _p, stack, defs: _d, ...rest } = state;
+  return {
+    ...rest,
+    you: seat,
+    players,
+    stack: stack.map((item) => ({ ...item, def: state.defs[item.card.name] ?? null })),
+    catalogHint: "Card names, mana costs, types, oracle text, color identity, and power/toughness come from Scryfall.",
+    version,
+  };
+}
+
+export function seatFromToken(state: GameState, token: string | null): Seat | null {
+  if (!token) return null;
+  const found = state.players.find((p) => p.token === token);
+  return found ? found.seat : null;
+}

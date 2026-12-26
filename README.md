@@ -1,1 +1,32 @@
-# mtgo
+# MTGO
+
+A remote Magic: The Gathering Commander table for 2, 3, or 4 players.
+
+Players in different places join with a room code or shareable link, load a real 100-card Commander deck or a real precon, and play on one shared table.
+
+## Play
+
+```bash
+npm install
+npm run dev
+```
+
+Create a room, choose 2, 3, or 4 players, then share the room link. Each player submits a deck, the host starts, and everyone keeps or mulligans.
+
+## Cards
+
+Card names, mana costs, types, oracle text, color identity, and power/toughness come from Scryfall. Card images are not bundled.
+
+Prefab choices are official Commander preconstructed decks, including Counter Blitz (FINAL FANTASY X). Players can also paste their own 100-card list. Current Commander banned cards are rejected.
+
+## Rules
+
+The engine enforces Commander setup, turn structure, priority and the stack for casting and responding, one land per turn, mana payment, commander tax, summoning sickness, combat against a chosen opponent, zones, and loss from 0 life, 21 commander damage, poison, or an empty library.
+
+Unique card text is shown on the card. Resolve those effects with the manual table tools. The table does not pretend to automate every card.
+
+## Tests
+
+```bash
+npm test
+```

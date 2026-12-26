@@ -1,0 +1,235 @@
+export type Color = "W" | "U" | "B" | "R" | "G" | "C";
+export type ZoneName = "library" | "hand" | "battlefield" | "graveyard" | "exile" | "command";
+export type Seat = number;
+
+export type Phase =
+  | "untap"
+  | "upkeep"
+  | "draw"
+  | "main1"
+  | "beginCombat"
+  | "attackers"
+  | "blockers"
+  | "firstStrike"
+  | "damage"
+  | "endCombat"
+  | "main2"
+  | "end"
+  | "cleanup";
+
+export type CardDef = {
+  name: string;
+  mana_cost: string;
+  cmc: number;
+  type_line: string;
+  oracle_text: string;
+  colors: string[];
+  color_identity: string[];
+  power: string | null;
+  toughness: string | null;
+  loyalty: string | null;
+  keywords: string[];
+  produced_mana: string[];
+  layout: string | null;
+  card_faces: Array<{
+    name: string;
+    mana_cost: string;
+    type_line: string;
+    oracle_text: string;
+    colors: string[];
+    power: string | null;
+    toughness: string | null;
+    loyalty: string | null;
+  }> | null;
+  legal_commander?: string;
+};
+
+export type CardInst = {
+  id: string;
+  name: string;
+  owner: Seat;
+  controller: Seat;
+  tapped: boolean;
+  summoningSick: boolean;
+  damage: number;
+  powerMod: number;
+  toughnessMod: number;
+  attacking: Seat | null;
+  blocking: string | null;
+  isCommander: boolean;
+  commanderKey: string | null;
+};
+
+export type ManaPool = Record<Color, number>;
+
+export type PlayerState = {
+  seat: Seat;
+  name: string;
+  token: string;
+  connected: boolean;
+  life: number;
+  poison: number;
+  commanderDamage: Record<string, number>;
+  mana: ManaPool;
+  landsPlayed: number;
+  extraLandDrops: number;
+  library: CardInst[];
+  hand: CardInst[];
+  battlefield: CardInst[];
+  graveyard: CardInst[];
+  exile: CardInst[];
+  command: CardInst[];
+  commanderCasts: Record<string, number>;
+  commanderKeys: string[];
+  deckName: string;
+  deckSubmitted: boolean;
+  keptHand: boolean;
+  mulligans: number;
+  mulliganDeclared: boolean;
+  needsBottom: number;
+  lost: boolean;
+  lossReason: string | null;
+};
+
+export type StackItem = {
+  id: string;
+  kind: "spell";
+  card: CardInst;
+  controller: Seat;
+  from: "hand" | "command";
+  taxPaid: number;
+};
+
+export type LogEntry = { t: number; text: string };
+
+export type GameState = {
+  status: "lobby" | "mulligan" | "playing" | "finished";
+  maxPlayers: 2 | 3 | 4;
+  hostSeat: Seat;
+  players: PlayerState[];
+  active: Seat;
+  turn: number;
+  phase: Phase;
+  stack: StackItem[];
+  priority: Seat;
+  consecutivePasses: number;
+  attackersDeclared: boolean;
+  blockersNeeded: Seat[];
+  blockersDone: Seat[];
+  firstStrikeDone: boolean;
+  log: LogEntry[];
+  winner: Seat | null;
+  firstPlayer: Seat;
+  started: boolean;
+  startingPlayerCount: 2 | 3 | 4;
+  mulliganActor: Seat;
+  mulliganStage: "declare" | "bottom";
+  pendingCommander: { seat: Seat; cardId: string } | null;
+  pendingLegend: { seat: Seat; cardIds: string[] } | null;
+  drawn: boolean;
+  defs: Record<string, CardDef>;
+};
+
+export type RoomRecord = {
+  code: string;
+  version: number;
+  state: GameState;
+};
+
+export type PublicCard = CardInst & { def: CardDef | null };
+
+export type PublicPlayer = Omit<PlayerState, "token" | "library" | "hand" | "battlefield" | "graveyard" | "exile" | "command"> & {
+  libraryCount: number;
+  handCount: number;
+  hand: PublicCard[] | null;
+  library: PublicCard[] | null;
+  battlefield: PublicCard[];
+  graveyard: PublicCard[];
+  exile: PublicCard[];
+  command: PublicCard[];
+};
+
+export type PublicState = Omit<GameState, "players" | "stack" | "defs"> & {
+  you: Seat | null;
+  players: PublicPlayer[];
+  stack: Array<StackItem & { def: CardDef | null }>;
+  catalogHint: string;
+  version: number;
+};
+
+export type Action =
+  | { type: "submitDeck"; commanderNames: string[]; cards: Array<{ name: string; count: number }>; deckName: string }
+  | { type: "startGame" }
+  | { type: "keepHand" }
+  | { type: "mulligan" }
+  | { type: "bottomCards"; cardIds: string[] }
+  | { type: "chooseLegend"; keepId: string }
+  | { type: "pass" }
+  | { type: "playLand"; cardId: string }
+  | { type: "tapForMana"; cardId: string; color?: Color }
+  | { type: "cast"; cardId: string; from: "hand" | "command"; x?: number }
+  | { type: "declareAttackers"; attacks: Array<{ cardId: string; defender: Seat }> }
+  | { type: "declareBlockers"; blocks: Array<{ cardId: string; attackerId: string }> }
+  | { type: "adjustLife"; seat: Seat; delta: number }
+  | { type: "setLife"; seat: Seat; life: number }
+  | { type: "adjustPoison"; seat: Seat; delta: number }
+  | { type: "adjustCommanderDamage"; seat: Seat; commanderKey: string; delta: number }
+  | { type: "moveCard"; cardId: string; to: ZoneName; toSeat?: Seat }
+  | { type: "draw"; count?: number }
+  | { type: "shuffle" }
+  | { type: "tap"; cardId: string; tapped: boolean }
+  | { type: "addMana"; color: Color; amount: number }
+  | { type: "emptyMana" }
+  | { type: "setExtraLandDrops"; amount: number }
+  | { type: "modifyPT"; cardId: string; power: number; toughness: number }
+  | { type: "concede" }
+  | { type: "scoopCommander"; cardId: string; toCommand: boolean };
+
+export type ActionResult = { ok: true; state: GameState } | { ok: false; reason: string };
+
+export const PHASES: Phase[] = [
+  "untap",
+  "upkeep",
+  "draw",
+  "main1",
+  "beginCombat",
+  "attackers",
+  "blockers",
+  "firstStrike",
+  "damage",
+  "endCombat",
+  "main2",
+  "end",
+  "cleanup",
+];
+
+export const PHASE_LABEL: Record<Phase, string> = {
+  untap: "Untap",
+  upkeep: "Upkeep",
+  draw: "Draw",
+  main1: "Main 1",
+  beginCombat: "Begin combat",
+  attackers: "Declare attackers",
+  blockers: "Declare blockers",
+  firstStrike: "First-strike damage",
+  damage: "Combat damage",
+  endCombat: "End combat",
+  main2: "Main 2",
+  end: "End step",
+  cleanup: "Cleanup",
+};
+
+export const BASIC_LANDS = new Set([
+  "Plains",
+  "Island",
+  "Swamp",
+  "Mountain",
+  "Forest",
+  "Wastes",
+  "Snow-Covered Plains",
+  "Snow-Covered Island",
+  "Snow-Covered Swamp",
+  "Snow-Covered Mountain",
+  "Snow-Covered Forest",
+  "Snow-Covered Wastes",
+]);
