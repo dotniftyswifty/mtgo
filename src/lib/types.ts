@@ -57,6 +57,7 @@ export type CardInst = {
   damage: number;
   powerMod: number;
   toughnessMod: number;
+  counters: Record<string, number>;
   attacking: Seat | null;
   blocking: string | null;
   isCommander: boolean;
@@ -73,6 +74,7 @@ export type PlayerState = {
   ai: boolean;
   life: number;
   poison: number;
+  counters: Record<string, number>;
   commanderDamage: Record<string, number>;
   mana: ManaPool;
   landsPlayed: number;
@@ -186,6 +188,8 @@ export type Action =
   | { type: "emptyMana" }
   | { type: "setExtraLandDrops"; amount: number }
   | { type: "modifyPT"; cardId: string; power: number; toughness: number }
+  | { type: "addCounter"; cardId?: string; seat?: Seat; counter: string; amount: number }
+  | { type: "proliferate"; cardIds: string[]; seats: Seat[] }
   | { type: "concede" }
   | { type: "scoopCommander"; cardId: string; toCommand: boolean };
 

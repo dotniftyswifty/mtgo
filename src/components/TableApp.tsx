@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Action, CardDef, Color, Phase, PublicCard, PublicPlayer, PublicState, Seat } from "@/lib/types";
 import { PHASE_LABEL } from "@/lib/types";
+import { canBlockAttacker } from "@/lib/mana";
 
 const TURN_STEPS: Array<{ id: string; label: string; phases: Phase[] }> = [
   { id: "untap", label: "Untap", phases: ["untap"] },
@@ -64,6 +65,10 @@ function phaseHelp(state: PublicState, you: Seat): string {
       ? "Draw step. You already drew a card from your library. Pass to go to Main 1."
       : `${active} already drew a card from their library. Pass if you have nothing to do.`;
   }
+  if (state.stack.length) {
+    const top = state.stack[state.stack.length - 1];
+    return `${top.card.name} is on the stack. If you have priority, you may cast an instant or a card with flash in response, or Pass. The spell resolves only after every player passes.`;
+  }
   if (state.phase === "main1" || state.phase === "main2") {
     return yours
       ? "Main phase. Play a land or cast a spell from your hand, then Pass."
@@ -75,7 +80,7 @@ function phaseHelp(state: PublicState, you: Seat): string {
       : `${active} is declaring attackers.`;
   }
   if (state.phase === "blockers") {
-    return "Declare blockers if you were attacked, then Pass.";
+    return "Declare blockers if you were attacked. A creature with flying can be blocked only by a creature with flying or reach. Then Pass.";
   }
   return `${PHASE_LABEL[state.phase]}. When every player passes, the game moves to the next step.`;
 }
@@ -134,6 +139,8 @@ export function TableApp({ code }: { code: string }) {
   const [selected, setSelected] = useState<PublicCard | null>(null);
   const [attackPick, setAttackPick] = useState<Record<string, Seat>>({});
   const [blockPick, setBlockPick] = useState<Record<string, string>>({});
+  const [proliferateCards, setProliferateCards] = useState<string[]>([]);
+  const [proliferateSeats, setProliferateSeats] = useState<number[]>([]);
   const [joinName, setJoinName] = useState("");
   const [bottomPick, setBottomPick] = useState<string[]>([]);
   const versionRef = useRef(0);
@@ -401,8 +408,11 @@ export function TableApp({ code }: { code: string }) {
 
   const myTurn = state.active === you;
   const hasPriority = state.priority === you;
+  const isHost = you === state.hostSeat;
   const activeName = state.players[state.active]?.name ?? "Unknown";
   const priorityName = state.players[state.priority]?.name ?? "Unknown";
+  const counterCards = state.players.flatMap((p) => p.battlefield.filter((card) => Object.values(card.counters ?? {}).some((n) => n > 0)));
+  const counterPlayers = state.players.filter((p) => !p.lost && (p.poison > 0 || Object.values(p.counters ?? {}).some((n) => n > 0)));
 
   return (
     <main className={`table seats-${state.players.length}`}>
@@ -467,6 +477,7 @@ export function TableApp({ code }: { code: string }) {
             state={state}
             you={you!}
             onSelect={setSelected}
+            canOverride={isHost}
             onLife={(delta) => act({ type: "adjustLife", seat: p.seat, delta })}
             onCmd={(key, delta) => act({ type: "adjustCommanderDamage", seat: p.seat, commanderKey: key, delta })}
           />
@@ -481,28 +492,79 @@ export function TableApp({ code }: { code: string }) {
               {item.card.name}
             </button>
           ))}
+          {state.stack.length ? (
+            <p className="hint">Respond with an instant or flash, or Pass. The top spell resolves after every player passes.</p>
+          ) : null}
         </div>
         <div className="log">
           <h3>Log</h3>
           <ol>{state.log.slice(-12).map((entry, i) => <li key={i}>{entry.text}</li>)}</ol>
         </div>
-        <div className="manual">
-          <h3>Manual table tools</h3>
-          <p>Use these when a card’s oracle text is not automated.</p>
-          <div className="row wrap">
-            <button onClick={() => act({ type: "draw" })} disabled={state.priority !== you} title="Use only when a card says to draw">
-              Draw from library (card text)
-            </button>
-            <button onClick={() => act({ type: "shuffle" })}>Shuffle</button>
-            <button onClick={() => act({ type: "adjustLife", seat: you!, delta: 1 })}>+1 life</button>
-            <button onClick={() => act({ type: "adjustLife", seat: you!, delta: -1 })}>-1 life</button>
-            <button onClick={() => act({ type: "adjustPoison", seat: you!, delta: 1 })}>+ poison</button>
-            <button onClick={() => act({ type: "setExtraLandDrops", amount: me.extraLandDrops + 1 })}>Extra land drop</button>
-            {(["W", "U", "B", "R", "G", "C"] as Color[]).map((c) => (
-              <button key={c} onClick={() => act({ type: "addMana", color: c, amount: 1 })}>+{c}</button>
-            ))}
+        {isHost ? (
+          <div className="manual">
+            <h3>Host table tools</h3>
+            <p>Only the host can use these, and only when a card’s unique text is not automated.</p>
+            <div className="row wrap">
+              <button onClick={() => act({ type: "draw" })} disabled={state.priority !== you} title="Use only when a card says to draw">
+                Draw from library (card text)
+              </button>
+              <button onClick={() => act({ type: "shuffle" })}>Shuffle</button>
+              <button onClick={() => act({ type: "adjustLife", seat: you!, delta: 1 })}>+1 life</button>
+              <button onClick={() => act({ type: "adjustLife", seat: you!, delta: -1 })}>-1 life</button>
+              <button onClick={() => act({ type: "adjustPoison", seat: you!, delta: 1 })}>+ poison</button>
+              <button onClick={() => act({ type: "setExtraLandDrops", amount: me.extraLandDrops + 1 })}>Extra land drop</button>
+              {(["W", "U", "B", "R", "G", "C"] as Color[]).map((c) => (
+                <button key={c} onClick={() => act({ type: "addMana", color: c, amount: 1 })}>+{c}</button>
+              ))}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="manual">
+            <h3>Table</h3>
+            <p>Legal plays are on your cards. The host handles any remaining unique card text.</p>
+          </div>
+        )}
+        {(hasPriority || isHost) && (counterCards.length > 0 || counterPlayers.length > 0) ? (
+          <div className="manual">
+            <h3>Proliferate</h3>
+            <p>Choose any number of permanents and/or players that already have counters. Each chosen object gets one more of each counter it already has.</p>
+            {counterCards.map((card) => (
+              <label key={card.id} className="row">
+                <input
+                  type="checkbox"
+                  checked={proliferateCards.includes(card.id)}
+                  onChange={() =>
+                    setProliferateCards((prev) => (prev.includes(card.id) ? prev.filter((id) => id !== card.id) : [...prev, card.id]))
+                  }
+                />
+                {card.name} ({Object.entries(card.counters ?? {}).filter(([, n]) => n > 0).map(([kind, n]) => `${n} ${kind}`).join(", ")})
+              </label>
+            ))}
+            {counterPlayers.map((p) => (
+              <label key={p.seat} className="row">
+                <input
+                  type="checkbox"
+                  checked={proliferateSeats.includes(p.seat)}
+                  onChange={() =>
+                    setProliferateSeats((prev) => (prev.includes(p.seat) ? prev.filter((seat) => seat !== p.seat) : [...prev, p.seat]))
+                  }
+                />
+                {p.name}
+                {p.poison ? ` (${p.poison} poison)` : ""}
+              </label>
+            ))}
+            <button
+              className="primary"
+              onClick={() => {
+                act({ type: "proliferate", cardIds: proliferateCards, seats: proliferateSeats });
+                setProliferateCards([]);
+                setProliferateSeats([]);
+              }}
+            >
+              Confirm proliferate
+            </button>
+          </div>
+        ) : null}
       </section>
 
       <section className="you">
@@ -511,11 +573,12 @@ export function TableApp({ code }: { code: string }) {
           state={state}
           you={you!}
           self
+          canOverride={isHost}
           onSelect={setSelected}
           onLife={(delta) => act({ type: "adjustLife", seat: me.seat, delta })}
           onCmd={(key, delta) => act({ type: "adjustCommanderDamage", seat: me.seat, commanderKey: key, delta })}
           onTapMana={hasPriority ? (card, color) => act({ type: "tapForMana", cardId: card.id, color }) : undefined}
-          onDraw={() => act({ type: "draw" })}
+          onDraw={isHost ? () => act({ type: "draw" }) : undefined}
         />
         <div className="hand">
           {me.hand?.map((card) => {
@@ -557,6 +620,7 @@ export function TableApp({ code }: { code: string }) {
         {state.phase === "attackers" && myTurn && !state.attackersDeclared ? (
           <div className="combat-box">
             <h3>Declare attackers</h3>
+            <p>You attack a player. A creature with flying can still be blocked only by flying or reach.</p>
             {me.battlefield.filter((c) => c.def?.type_line.includes("Creature")).map((card) => (
               <label key={card.id}>
                 {card.name}
@@ -589,22 +653,29 @@ export function TableApp({ code }: { code: string }) {
         {state.phase === "blockers" && state.blockersNeeded.includes(you!) && !state.blockersDone.includes(you!) ? (
           <div className="combat-box">
             <h3>Declare blockers</h3>
-            {me.battlefield.filter((c) => c.def?.type_line.includes("Creature") && !c.tapped).map((card) => (
-              <label key={card.id}>
-                {card.name}
-                <select
-                  value={blockPick[card.id] ?? ""}
-                  onChange={(e) => setBlockPick({ ...blockPick, [card.id]: e.target.value })}
-                >
-                  <option value="">Do not block</option>
-                  {state.players[state.active].battlefield
-                    .filter((a) => a.attacking === you)
-                    .map((a) => (
+            <p>A creature without flying or reach cannot block a creature with flying.</p>
+            {me.battlefield.filter((c) => c.def?.type_line.includes("Creature") && !c.tapped).map((card) => {
+              const attackers = state.players[state.active].battlefield.filter((a) => a.attacking === you);
+              const legal = attackers.filter((a) => !canBlockAttacker(card.def, a.def));
+              return (
+                <label key={card.id}>
+                  {card.name}
+                  <select
+                    value={blockPick[card.id] ?? ""}
+                    onChange={(e) => setBlockPick({ ...blockPick, [card.id]: e.target.value })}
+                    disabled={!legal.length}
+                  >
+                    <option value="">{legal.length ? "Do not block" : "Cannot legally block"}</option>
+                    {legal.map((a) => (
                       <option key={a.id} value={a.id}>Block {a.name}</option>
                     ))}
-                </select>
-              </label>
-            ))}
+                  </select>
+                  {!legal.length && attackers.length ? (
+                    <small className="illegal">{canBlockAttacker(card.def, attackers[0].def) ?? "No legal block."}</small>
+                  ) : null}
+                </label>
+              );
+            })}
             <button
               className="primary"
               onClick={() =>
@@ -626,8 +697,9 @@ export function TableApp({ code }: { code: string }) {
         <CardDetail
           card={selected}
           onClose={() => setSelected(null)}
-          onMove={(to) => act({ type: "moveCard", cardId: selected.id, to })}
-          onPT={(power, toughness) => act({ type: "modifyPT", cardId: selected.id, power, toughness })}
+          onMove={isHost ? (to) => act({ type: "moveCard", cardId: selected.id, to }) : undefined}
+          onPT={isHost ? (power, toughness) => act({ type: "modifyPT", cardId: selected.id, power, toughness }) : undefined}
+          onCounter={isHost ? (counter, amount) => act({ type: "addCounter", cardId: selected.id, counter, amount }) : undefined}
         />
       ) : null}
     </main>
@@ -639,6 +711,7 @@ function PlayerBoard({
   state,
   you,
   self,
+  canOverride,
   onSelect,
   onLife,
   onCmd,
@@ -649,6 +722,7 @@ function PlayerBoard({
   state: PublicState;
   you: Seat;
   self?: boolean;
+  canOverride?: boolean;
   onSelect: (card: PublicCard) => void;
   onLife: (delta: number) => void;
   onCmd: (key: string, delta: number) => void;
@@ -660,9 +734,9 @@ function PlayerBoard({
       <header>
         <h3>{player.name}{player.seat === you ? " (you)" : ""}{state.active === player.seat ? " · active turn" : ""}</h3>
         <div className="life">
-          <button onClick={() => onLife(-1)}>-</button>
+          {canOverride ? <button onClick={() => onLife(-1)}>-</button> : null}
           <strong>{player.life}</strong>
-          <button onClick={() => onLife(1)}>+</button>
+          {canOverride ? <button onClick={() => onLife(1)}>+</button> : null}
         </div>
       </header>
       <div className="deck-stack">
@@ -672,7 +746,7 @@ function PlayerBoard({
         <strong>Library</strong>
         <span>{player.libraryCount} cards</span>
         <small>{self ? "The draw step takes the top card of this stack automatically." : "This player draws from this library."}</small>
-        {self ? (
+        {self && canOverride ? (
           <button
             onClick={() => onDraw?.()}
             disabled={!onDraw || !!drawReason(state, you)}
@@ -692,7 +766,7 @@ function PlayerBoard({
           owner.command.concat(owner.battlefield.filter((c) => c.isCommander)).filter((c, i, arr) => arr.findIndex((x) => x.commanderKey === c.commanderKey) === i).map((c) => (
             <span key={`${player.seat}-${c.commanderKey}`}>
               {c.name}: {player.commanderDamage[c.commanderKey ?? ""] ?? 0}
-              <button onClick={() => onCmd(c.commanderKey!, 1)}>+</button>
+              {canOverride ? <button onClick={() => onCmd(c.commanderKey!, 1)}>+</button> : null}
             </span>
           )),
         )}
@@ -767,6 +841,9 @@ function CardTile({ card, onClick }: { card: PublicCard; onClick: () => void }) 
         <img src={cardImageSrc(card)} alt={card.name} onError={() => setFailed(true)} />
       )}
       {card.attacking !== null ? <small>Attacking seat {card.attacking + 1}</small> : null}
+      {Object.entries(card.counters ?? {}).filter(([, n]) => n > 0).map(([kind, n]) => (
+        <small key={kind} className="counter-badge">{n} {kind}</small>
+      ))}
     </button>
   );
 }
@@ -776,12 +853,16 @@ function CardDetail({
   onClose,
   onMove,
   onPT,
+  onCounter,
 }: {
   card: PublicCard;
   onClose: () => void;
   onMove?: (to: "hand" | "battlefield" | "graveyard" | "exile" | "command" | "library") => void;
   onPT?: (power: number, toughness: number) => void;
+  onCounter?: (counter: string, amount: number) => void;
 }) {
+  const plus = card.counters?.["+1/+1"] ?? 0;
+  const minus = card.counters?.["-1/-1"] ?? 0;
   return (
     <aside className="detail">
       <button className="close" onClick={onClose}>Close</button>
@@ -790,9 +871,12 @@ function CardDetail({
       <h2>{card.name}</h2>
       <p>{card.def?.mana_cost} · {card.def?.type_line}</p>
       <p>Color identity: {(card.def?.color_identity ?? []).join("") || "C"}</p>
-      {card.def?.power ? <p>{card.def.power}/{card.def.toughness}</p> : null}
+      {card.def?.power ? <p>{card.def.power}/{card.def.toughness}{plus || minus ? ` · counters +${plus}/-${minus}` : ""}</p> : null}
+      {Object.entries(card.counters ?? {}).filter(([, n]) => n > 0).length ? (
+        <p>Counters: {Object.entries(card.counters ?? {}).filter(([, n]) => n > 0).map(([kind, n]) => `${n} ${kind}`).join(", ")}</p>
+      ) : null}
       <pre>{card.def?.oracle_text || "No oracle text."}</pre>
-      <p className="hint">Automatic: casting, mana, combat damage, zones you move. Manual: this card’s unique rules text.</p>
+      <p className="hint">Automatic: casting, stack responses, mana, flying and reach, combat damage, +1/+1 counters, and proliferate. The host resolves any remaining unique rules text.</p>
       {onMove ? (
         <div className="row wrap">
           {(["hand", "battlefield", "graveyard", "exile", "command", "library"] as const).map((z) => (
@@ -800,10 +884,17 @@ function CardDetail({
           ))}
         </div>
       ) : null}
+      {onCounter ? (
+        <div className="row wrap">
+          <button onClick={() => onCounter("+1/+1", 1)}>+1/+1 counter</button>
+          <button onClick={() => onCounter("+1/+1", -1)}>Remove +1/+1</button>
+          <button onClick={() => onCounter("-1/-1", 1)}>-1/-1 counter</button>
+        </div>
+      ) : null}
       {onPT ? (
         <div className="row">
-          <button onClick={() => onPT(1, 1)}>+1/+1</button>
-          <button onClick={() => onPT(-1, -1)}>-1/-1</button>
+          <button onClick={() => onPT(1, 1)}>Until end of turn +1/+1</button>
+          <button onClick={() => onPT(-1, -1)}>Until end of turn -1/-1</button>
         </div>
       ) : null}
     </aside>

@@ -241,3 +241,337 @@ test("commander damage from one commander is tracked per player", () => {
   assert.equal(state.players[target].lost, true);
   assert.match(state.players[target].lossReason ?? "", /21 commander damage/);
 });
+
+const flyer: CardDef = {
+  name: "Wind Drake",
+  mana_cost: "{2}{U}",
+  cmc: 3,
+  type_line: "Creature — Drake",
+  oracle_text: "Flying",
+  colors: ["U"],
+  color_identity: ["U"],
+  power: "2",
+  toughness: "2",
+  loyalty: null,
+  keywords: ["Flying"],
+  produced_mana: [],
+  layout: "normal",
+  card_faces: null,
+};
+
+const spider: CardDef = {
+  name: "Giant Spider",
+  mana_cost: "{3}{G}",
+  cmc: 4,
+  type_line: "Creature — Spider",
+  oracle_text: "Reach",
+  colors: ["G"],
+  color_identity: ["G"],
+  power: "2",
+  toughness: "4",
+  loyalty: null,
+  keywords: ["Reach"],
+  produced_mana: [],
+  layout: "normal",
+  card_faces: null,
+};
+
+const shock: CardDef = {
+  name: "Shock",
+  mana_cost: "{R}",
+  cmc: 1,
+  type_line: "Instant",
+  oracle_text: "Shock deals 2 damage to any target.",
+  colors: ["R"],
+  color_identity: ["R"],
+  power: null,
+  toughness: null,
+  loyalty: null,
+  keywords: [],
+  produced_mana: [],
+  layout: "normal",
+  card_faces: null,
+};
+
+const hymn: CardDef = {
+  name: "Divination",
+  mana_cost: "{2}{U}",
+  cmc: 3,
+  type_line: "Sorcery",
+  oracle_text: "Draw two cards.",
+  colors: ["U"],
+  color_identity: ["U"],
+  power: null,
+  toughness: null,
+  loyalty: null,
+  keywords: [],
+  produced_mana: [],
+  layout: "normal",
+  card_faces: null,
+};
+
+const island: CardDef = {
+  name: "Island",
+  mana_cost: "",
+  cmc: 0,
+  type_line: "Basic Land — Island",
+  oracle_text: "{T}: Add {U}.",
+  colors: [],
+  color_identity: ["U"],
+  power: null,
+  toughness: null,
+  loyalty: null,
+  keywords: [],
+  produced_mana: ["U"],
+  layout: "normal",
+  card_faces: null,
+};
+
+const mountain: CardDef = {
+  name: "Mountain",
+  mana_cost: "",
+  cmc: 0,
+  type_line: "Basic Land — Mountain",
+  oracle_text: "{T}: Add {R}.",
+  colors: [],
+  color_identity: ["R"],
+  power: null,
+  toughness: null,
+  loyalty: null,
+  keywords: [],
+  produced_mana: ["R"],
+  layout: "normal",
+  card_faces: null,
+};
+
+function startedCustom(defs: Record<string, CardDef>, cards: Array<{ name: string; count: number }>, commanderName: string): GameState {
+  let state = createLobby(2, "A", "t0");
+  const added = addPlayer(state, "B", "t1");
+  assert.equal(added.ok, true);
+  if (added.ok) state = added.state;
+  for (let i = 0; i < 2; i++) {
+    const loaded = loadDeckIntoPlayer(state, i, "Test", [commanderName], cards, defs);
+    assert.equal(loaded.ok, true);
+    if (loaded.ok) state = loaded.state;
+  }
+  const start = applyAction(state, 0, { type: "startGame" });
+  assert.equal(start.ok, true);
+  if (!start.ok) throw new Error("start failed");
+  state = start.state;
+  for (let n = 0; n < 2; n++) {
+    const kept = applyAction(state, n, { type: "keepHand" });
+    assert.equal(kept.ok, true);
+    if (kept.ok) state = kept.state;
+  }
+  return state;
+}
+
+function findNamed(state: GameState, seat: number, name: string) {
+  const p = state.players[seat];
+  return [...p.hand, ...p.library, ...p.battlefield, ...p.command].find((c) => c.name === name);
+}
+
+function putOnBattlefield(state: GameState, seat: number, name: string): GameState {
+  const card = findNamed(state, seat, name);
+  assert.ok(card, `${name} missing`);
+  const moved = applyAction(state, 0, { type: "moveCard", cardId: card!.id, to: "battlefield", toSeat: seat });
+  assert.equal(moved.ok, true);
+  if (!moved.ok) throw new Error("move failed");
+  return moved.state;
+}
+
+function passUntilPhase(state: GameState, phase: GameState["phase"], active?: number): GameState {
+  let next = state;
+  for (let i = 0; i < 80; i++) {
+    if (next.phase === phase && (active === undefined || next.active === active)) return next;
+    if (next.phase === "attackers" && !next.attackersDeclared && next.priority === next.active) {
+      const declared = applyAction(next, next.active, { type: "declareAttackers", attacks: [] });
+      assert.equal(declared.ok, true);
+      if (declared.ok) next = declared.state;
+      continue;
+    }
+    if (next.phase === "blockers") {
+      for (const seat of next.blockersNeeded) {
+        if (!next.blockersDone.includes(seat)) {
+          const blocked = applyAction(next, seat, { type: "declareBlockers", blocks: [] });
+          if (blocked.ok) next = blocked.state;
+        }
+      }
+    }
+    const passed = applyAction(next, next.priority, { type: "pass" });
+    if (!passed.ok) break;
+    next = passed.state;
+  }
+  return next;
+}
+
+test("only the host can use manual table tools", () => {
+  const state = started(2);
+  const denied = applyAction(state, 1, { type: "adjustLife", seat: 1, delta: -1 });
+  assert.equal(denied.ok, false);
+  if (!denied.ok) assert.match(denied.reason, /host/i);
+  const allowed = applyAction(state, 0, { type: "adjustLife", seat: 1, delta: -1 });
+  assert.equal(allowed.ok, true);
+});
+
+test("an instant can respond to a sorcery on the stack", () => {
+  const defs = {
+    "Giada, Font of Hope": commander,
+    Island: island,
+    Mountain: mountain,
+    Divination: hymn,
+    Shock: shock,
+  };
+  let state = startedCustom(
+    defs,
+    [
+      { name: "Giada, Font of Hope", count: 1 },
+      { name: "Divination", count: 1 },
+      { name: "Shock", count: 1 },
+      { name: "Island", count: 70 },
+      { name: "Mountain", count: 27 },
+    ],
+    "Giada, Font of Hope",
+  );
+  const active = state.active;
+  const other = active === 0 ? 1 : 0;
+  state = passUntilPhase(state, "main1", active);
+  for (let i = 0; i < 3; i++) state = putOnBattlefield(state, active, "Island");
+  for (const islandCard of state.players[active].battlefield.filter((c) => c.name === "Island" && !c.tapped)) {
+    const tapped = applyAction(state, active, { type: "tapForMana", cardId: islandCard.id });
+    assert.equal(tapped.ok, true);
+    if (tapped.ok) state = tapped.state;
+  }
+  const sorcery = findNamed(state, active, "Divination");
+  assert.ok(sorcery);
+  if (!state.players[active].hand.some((c) => c.id === sorcery!.id)) {
+    const moved = applyAction(state, 0, { type: "moveCard", cardId: sorcery!.id, to: "hand", toSeat: active });
+    assert.equal(moved.ok, true);
+    if (moved.ok) state = moved.state;
+  }
+  const inHand = state.players[active].hand.find((c) => c.name === "Divination");
+  assert.ok(inHand);
+  const cast = applyAction(state, active, { type: "cast", cardId: inHand!.id, from: "hand" });
+  assert.equal(cast.ok, true);
+  if (!cast.ok) throw new Error("cast failed");
+  state = cast.state;
+  assert.equal(state.stack.length, 1);
+  const passed = applyAction(state, active, { type: "pass" });
+  assert.equal(passed.ok, true);
+  if (passed.ok) state = passed.state;
+  assert.equal(state.priority, other);
+  const otherSorcery = findNamed(state, other, "Divination");
+  if (otherSorcery && !state.players[other].hand.some((c) => c.id === otherSorcery.id)) {
+    const moved = applyAction(state, 0, { type: "moveCard", cardId: otherSorcery.id, to: "hand", toSeat: other });
+    if (moved.ok) state = moved.state;
+  }
+  const illegalCard = state.players[other].hand.find((c) => c.name === "Divination");
+  if (illegalCard) {
+    const illegal = applyAction(state, other, { type: "cast", cardId: illegalCard.id, from: "hand" });
+    assert.equal(illegal.ok, false);
+  }
+  let shockCard = state.players[other].hand.find((c) => c.name === "Shock");
+  if (!shockCard) {
+    const found = findNamed(state, other, "Shock");
+    assert.ok(found);
+    const moved = applyAction(state, 0, { type: "moveCard", cardId: found!.id, to: "hand", toSeat: other });
+    if (moved.ok) state = moved.state;
+    shockCard = state.players[other].hand.find((c) => c.name === "Shock");
+  }
+  state = putOnBattlefield(state, other, "Mountain");
+  const mountainCard = state.players[other].battlefield.find((c) => c.name === "Mountain" && !c.tapped);
+  assert.ok(mountainCard);
+  const mana = applyAction(state, other, { type: "tapForMana", cardId: mountainCard!.id });
+  assert.equal(mana.ok, true);
+  if (mana.ok) state = mana.state;
+  const response = applyAction(state, other, { type: "cast", cardId: shockCard!.id, from: "hand" });
+  assert.equal(response.ok, true);
+  if (response.ok) state = response.state;
+  assert.equal(state.stack.length, 2);
+  assert.equal(state.stack[1].card.name, "Shock");
+});
+
+test("a ground creature cannot block a flyer, but reach can", () => {
+  const defs = {
+    "Giada, Font of Hope": commander,
+    "Glory Seeker": soldier,
+    "Wind Drake": flyer,
+    "Giant Spider": spider,
+    Plains: plains,
+  };
+  let state = startedCustom(
+    defs,
+    [
+      { name: "Giada, Font of Hope", count: 1 },
+      { name: "Glory Seeker", count: 1 },
+      { name: "Wind Drake", count: 1 },
+      { name: "Giant Spider", count: 1 },
+      { name: "Plains", count: 96 },
+    ],
+    "Giada, Font of Hope",
+  );
+  const attackerSeat = state.active;
+  const defenderSeat = attackerSeat === 0 ? 1 : 0;
+  state = putOnBattlefield(state, attackerSeat, "Wind Drake");
+  state = putOnBattlefield(state, defenderSeat, "Glory Seeker");
+  state = putOnBattlefield(state, defenderSeat, "Giant Spider");
+  const nextTurn = attackerSeat;
+  state = passUntilPhase(state, "attackers", nextTurn);
+  if (state.active !== attackerSeat || state.phase !== "attackers") {
+    state = passUntilPhase(state, "cleanup");
+    state = passUntilPhase(state, "attackers", attackerSeat);
+  }
+  const drake = state.players[attackerSeat].battlefield.find((c) => c.name === "Wind Drake");
+  assert.ok(drake);
+  drake!.summoningSick = false;
+  const declared = applyAction(state, attackerSeat, {
+    type: "declareAttackers",
+    attacks: [{ cardId: drake!.id, defender: defenderSeat }],
+  });
+  assert.equal(declared.ok, true);
+  if (!declared.ok) throw new Error("declare attackers failed");
+  state = declared.state;
+  for (let i = 0; i < 6 && state.phase !== "blockers"; i++) {
+    const passed = applyAction(state, state.priority, { type: "pass" });
+    if (passed.ok) state = passed.state;
+  }
+  assert.equal(state.phase, "blockers");
+  const soldierCard = state.players[defenderSeat].battlefield.find((c) => c.name === "Glory Seeker")!;
+  const spiderCard = state.players[defenderSeat].battlefield.find((c) => c.name === "Giant Spider")!;
+  const illegal = applyAction(state, defenderSeat, {
+    type: "declareBlockers",
+    blocks: [{ cardId: soldierCard.id, attackerId: drake!.id }],
+  });
+  assert.equal(illegal.ok, false);
+  if (!illegal.ok) assert.match(illegal.reason, /flying/i);
+  const legal = applyAction(state, defenderSeat, {
+    type: "declareBlockers",
+    blocks: [{ cardId: spiderCard.id, attackerId: drake!.id }],
+  });
+  assert.equal(legal.ok, true);
+});
+
+test("+1/+1 counters stay after cleanup and proliferate adds another", () => {
+  let state = started(2);
+  state = putOnBattlefield(state, 0, "Glory Seeker");
+  const creature = state.players[0].battlefield.find((c) => c.name === "Glory Seeker")!;
+  const added = applyAction(state, 0, { type: "addCounter", cardId: creature.id, counter: "+1/+1", amount: 2 });
+  assert.equal(added.ok, true);
+  if (added.ok) state = added.state;
+  const afterAdd = state.players[0].battlefield.find((c) => c.name === "Glory Seeker")!;
+  assert.equal(afterAdd.counters["+1/+1"], 2);
+  state = passUntilPhase(state, "upkeep");
+  const afterCleanup = state.players[0].battlefield.find((c) => c.name === "Glory Seeker");
+  assert.ok(afterCleanup);
+  assert.equal(afterCleanup!.counters["+1/+1"], 2);
+  const denied = applyAction(state, 1, { type: "addCounter", cardId: afterCleanup!.id, counter: "+1/+1", amount: 1 });
+  assert.equal(denied.ok, false);
+  const proliferated = applyAction(state, state.priority, {
+    type: "proliferate",
+    cardIds: [afterCleanup!.id],
+    seats: [],
+  });
+  assert.equal(proliferated.ok, true);
+  if (proliferated.ok) state = proliferated.state;
+  assert.equal(state.players[0].battlefield.find((c) => c.name === "Glory Seeker")!.counters["+1/+1"], 3);
+});

@@ -56,6 +56,9 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .deck-stack-cards span:nth-child(3) { transform: translate(8px, 8px); }
 .deck-stack small, .illegal { color: var(--muted); }
 .illegal { color: #e0b56a; }
+.counter-badge { color: var(--gold); font-weight: 700; }
+.manual label.row { margin: 0.25rem 0; }
+.manual input[type="checkbox"] { width: auto; }
 .board.active-turn { border-color: var(--gold); }
 .opponents { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .board header, .life { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; }

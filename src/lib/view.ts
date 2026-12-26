@@ -14,6 +14,7 @@ export function publicState(state: GameState, seat: Seat | null, version = 0): P
       ai: Boolean(p.ai),
       life: p.life,
       poison: p.poison,
+      counters: p.counters ?? {},
       commanderDamage: p.commanderDamage,
       mana: p.mana,
       landsPlayed: p.landsPlayed,
