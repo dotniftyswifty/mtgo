@@ -147,6 +147,7 @@ export function TableApp({ code }: { code: string }) {
   const [targetPick, setTargetPick] = useState<Record<string, string>>({});
   const [scryBottom, setScryBottom] = useState<string[]>([]);
   const [searchPick, setSearchPick] = useState<string[]>([]);
+  const [lookQuery, setLookQuery] = useState("");
   const versionRef = useRef(0);
 
   const you = state?.you ?? null;
@@ -423,41 +424,20 @@ export function TableApp({ code }: { code: string }) {
       <header className="topbar">
         <div>
           <strong>Room {code}</strong>
-          <span>Turn {state.turn}</span>
+          <span>Manual table</span>
         </div>
-        <div className="row">
-          <button className="primary" onClick={() => act({ type: "pass" })} disabled={!hasPriority}>
-            {hasPriority ? "Pass" : `Waiting for ${priorityName}`}
-          </button>
+        <div className="row wrap">
+          <button className="primary" onClick={() => act({ type: "draw" })}>Draw a card</button>
+          <button onClick={() => act({ type: "scry", count: 1 })}>Scry 1</button>
+          <button onClick={() => act({ type: "startSearch" })}>Search library</button>
+          <button onClick={() => act({ type: "shuffle" })}>Shuffle</button>
           <button onClick={() => act({ type: "concede" })}>Concede</button>
         </div>
       </header>
-      <div className="pass-dock">
-        <button className="primary" onClick={() => act({ type: "pass" })} disabled={!hasPriority}>
-          {hasPriority ? "Pass" : `Waiting for ${priorityName}`}
-        </button>
-        <span>{PHASE_LABEL[state.phase]}</span>
-      </div>
-      <section className={`turn-banner ${myTurn ? "yours" : ""}`}>
-        <p className="eyebrow">{myTurn ? "Your turn" : "Opponent's turn"}</p>
-        <h2>{activeName} is the active player</h2>
-        <p>
-          {hasPriority
-            ? "You have priority. Take an action, or Pass."
-            : `Waiting for ${priorityName} to act or Pass.`}
-        </p>
-        <p className="hint">{phaseHelp(state, you!)}</p>
-        <p className="pass-help">How to pass: click Pass. When every player has passed and the stack is empty, the game moves to the next step. After End, the next player’s turn starts.</p>
-        <ol className="phase-track">
-          {TURN_STEPS.map((step) => (
-            <li key={step.id} className={step.phases.includes(state.phase) ? "on" : ""}>
-              {step.label}
-            </li>
-          ))}
-        </ol>
-        <p className="phase-notes">
-          Untap: permanents untap automatically. Upkeep: first chance to act. Draw: the active player draws from their library automatically.
-        </p>
+      <section className="turn-banner yours">
+        <p className="eyebrow">Manual play</p>
+        <h2>You control your own cards</h2>
+        <p>Draw when you want. Move cards to the battlefield, graveyard, or exile. Put counters on permanents and change them. Search your library when a card lets you, then shuffle.</p>
       </section>
       {error ? <div className="banner error">{error}</div> : null}
       {state.pendingCommander && state.pendingCommander.seat === you ? (
@@ -547,6 +527,34 @@ export function TableApp({ code }: { code: string }) {
           </button>
         </div>
       ) : null}
+      {state.pendingLook && state.pendingLook.seat === you ? (
+        <div className="banner search-banner">
+          <strong>Search your library</strong>
+          <p>Find the card you need, move it, then shuffle.</p>
+          <input value={lookQuery} onChange={(e) => setLookQuery(e.target.value)} placeholder="Filter by card name" />
+          <div className="search-grid">
+            {(state.lookCards ?? [])
+              .filter((card) => card.name.toLowerCase().includes(lookQuery.trim().toLowerCase()))
+              .map((card) => (
+                <div key={card.id} className="search-card">
+                  <CardTile card={card} onClick={() => setSelected(card)} />
+                  <span>{card.name}</span>
+                  <button onClick={() => act({ type: "takeFromLibrary", cardId: card.id, to: "hand" })}>To hand</button>
+                  <button onClick={() => act({ type: "takeFromLibrary", cardId: card.id, to: "battlefield" })}>To battlefield</button>
+                </div>
+              ))}
+          </div>
+          <button
+            className="primary"
+            onClick={() => {
+              act({ type: "endSearch" });
+              setLookQuery("");
+            }}
+          >
+            Done and shuffle
+          </button>
+        </div>
+      ) : null}
       {state.status === "finished" ? (
         <div className="banner ok">{state.winner !== null ? `${state.players[state.winner]?.name} wins.` : "Game over."}</div>
       ) : null}
@@ -559,7 +567,7 @@ export function TableApp({ code }: { code: string }) {
             state={state}
             you={you!}
             onSelect={setSelected}
-            canOverride={isHost}
+            canOverride={false}
             onLife={(delta) => act({ type: "adjustLife", seat: p.seat, delta })}
             onCmd={(key, delta) => act({ type: "adjustCommanderDamage", seat: p.seat, commanderKey: key, delta })}
           />
@@ -655,60 +663,32 @@ export function TableApp({ code }: { code: string }) {
           state={state}
           you={you!}
           self
-          canOverride={isHost}
+          canOverride
           onSelect={setSelected}
           onLife={(delta) => act({ type: "adjustLife", seat: me.seat, delta })}
           onCmd={(key, delta) => act({ type: "adjustCommanderDamage", seat: me.seat, commanderKey: key, delta })}
-          onTapMana={hasPriority ? (card, color) => act({ type: "tapForMana", cardId: card.id, color }) : undefined}
-          onDraw={isHost ? () => act({ type: "draw" }) : undefined}
+          onTapMana={(card) => act({ type: "tap", cardId: card.id, tapped: !card.tapped })}
+          onDraw={() => act({ type: "draw" })}
         />
         <div className="hand">
-          {me.hand?.map((card) => {
-            const land = isLandCard(card);
-            const reason = land ? landPlayReason(state, you!, me) : castReason(state, you!, card);
-            return (
-              <div key={card.id} className="hand-card">
-                <CardTile card={card} onClick={() => setSelected(card)} />
-                <div className="row">
-                  {land ? (
-                    <button onClick={() => act({ type: "playLand", cardId: card.id })} disabled={!!reason} title={reason ?? "Play this land"}>
-                      Play land
-                    </button>
-                  ) : (
-                    <CastControls
-                      card={card}
-                      state={state}
-                      reason={reason}
-                      value={targetPick[card.id] ?? ""}
-                      onChange={(value) => setTargetPick({ ...targetPick, [card.id]: value })}
-                      onCast={(targets) => act({ type: "cast", cardId: card.id, from: "hand", targets })}
-                    />
-                  )}
-                </div>
-                {reason ? <small className="illegal">{reason}</small> : null}
+          {me.hand?.map((card) => (
+            <div key={card.id} className="hand-card">
+              <CardTile card={card} onClick={() => setSelected(card)} />
+              <div className="row wrap">
+                <button onClick={() => act({ type: "moveCard", cardId: card.id, to: "battlefield" })}>Battlefield</button>
+                <button onClick={() => act({ type: "moveCard", cardId: card.id, to: "graveyard" })}>Graveyard</button>
+                <button onClick={() => act({ type: "moveCard", cardId: card.id, to: "exile" })}>Exile</button>
               </div>
-            );
-          })}
+            </div>
+          ))}
         </div>
         <div className="command-row">
-          {me.command.map((card) => {
-            const reason = castReason(state, you!, card);
-            return (
-              <div key={card.id} className="hand-card">
-                <CardTile card={card} onClick={() => setSelected(card)} />
-                <CastControls
-                  card={card}
-                  state={state}
-                  reason={reason}
-                  value={targetPick[card.id] ?? ""}
-                  onChange={(value) => setTargetPick({ ...targetPick, [card.id]: value })}
-                  onCast={(targets) => act({ type: "cast", cardId: card.id, from: "command", targets })}
-                  label={`Cast commander ${me.commanderCasts[card.commanderKey ?? ""] ? `(tax ${2 * me.commanderCasts[card.commanderKey ?? ""]})` : ""}`}
-                />
-                {reason ? <small className="illegal">{reason}</small> : null}
-              </div>
-            );
-          })}
+          {me.command.map((card) => (
+            <div key={card.id} className="hand-card">
+              <CardTile card={card} onClick={() => setSelected(card)} />
+              <button onClick={() => act({ type: "moveCard", cardId: card.id, to: "battlefield" })}>Put onto battlefield</button>
+            </div>
+          ))}
         </div>
         {state.phase === "attackers" && myTurn && !state.attackersDeclared ? (
           <div className="combat-box">
@@ -790,9 +770,9 @@ export function TableApp({ code }: { code: string }) {
         <CardDetail
           card={selected}
           onClose={() => setSelected(null)}
-          onMove={isHost ? (to) => act({ type: "moveCard", cardId: selected.id, to }) : undefined}
-          onPT={isHost ? (power, toughness) => act({ type: "modifyPT", cardId: selected.id, power, toughness }) : undefined}
-          onCounter={isHost ? (counter, amount) => act({ type: "addCounter", cardId: selected.id, counter, amount }) : undefined}
+          onMove={selected.owner === you || selected.controller === you ? (to) => act({ type: "moveCard", cardId: selected.id, to }) : undefined}
+          onCounter={selected.owner === you || selected.controller === you ? (counter, amount) => act({ type: "addCounter", cardId: selected.id, counter, amount }) : undefined}
+          onTap={selected.owner === you || selected.controller === you ? () => act({ type: "tap", cardId: selected.id, tapped: !selected.tapped }) : undefined}
         />
       ) : null}
     </main>
@@ -838,17 +818,12 @@ function PlayerBoard({
         </div>
         <strong>Library</strong>
         <span>{player.libraryCount} cards</span>
-        <small>{self ? "The draw step takes the top card of this stack automatically." : "This player draws from this library."}</small>
-        {self && canOverride ? (
-          <button
-            onClick={() => onDraw?.()}
-            disabled={!onDraw || !!drawReason(state, you)}
-            title={drawReason(state, you) ?? "Draw a card from your library"}
-          >
+        <small>{self ? "Draw from this library when you choose." : "This player draws from this library."}</small>
+        {self ? (
+          <button onClick={() => onDraw?.()} disabled={!onDraw}>
             Draw a card
           </button>
         ) : null}
-        {self ? <small>Draw step draws from this stack automatically.</small> : null}
       </div>
       <p>Hand {player.handCount} · Poison {player.poison} · GY {player.graveyard.length} · Exile {player.exile.length}</p>
       <p className="mana">
@@ -893,8 +868,8 @@ function Zone({
         {cards.map((card) => (
           <div key={card.id} className={`perm ${card.tapped ? "tapped" : ""}`}>
             <CardTile card={card} onClick={() => onSelect(card)} />
-            {onTapMana && !card.tapped ? (
-              <ManaTap card={card} onTapMana={onTapMana} />
+            {onTapMana ? (
+              <button onClick={() => onTapMana(card)}>{card.tapped ? "Untap" : "Tap"}</button>
             ) : null}
           </div>
         ))}
@@ -1009,12 +984,14 @@ function CardDetail({
   onMove,
   onPT,
   onCounter,
+  onTap,
 }: {
   card: PublicCard;
   onClose: () => void;
   onMove?: (to: "hand" | "battlefield" | "graveyard" | "exile" | "command" | "library") => void;
   onPT?: (power: number, toughness: number) => void;
   onCounter?: (counter: string, amount: number) => void;
+  onTap?: () => void;
 }) {
   const plus = card.counters?.["+1/+1"] ?? 0;
   const minus = card.counters?.["-1/-1"] ?? 0;
@@ -1031,11 +1008,12 @@ function CardDetail({
         <p>Counters: {Object.entries(card.counters ?? {}).filter(([, n]) => n > 0).map(([kind, n]) => `${n} ${kind}`).join(", ")}</p>
       ) : null}
       <pre>{card.def?.oracle_text || "No oracle text."}</pre>
-      <p className="hint">Automatic: casting, stack responses, mana, flying and reach, combat damage, +1/+1 counters, and proliferate. The host resolves any remaining unique rules text.</p>
+      <p className="hint">Manual table. Move this card, tap it, and change its counters yourself.</p>
+      {onTap ? <button onClick={onTap}>{card.tapped ? "Untap" : "Tap"}</button> : null}
       {onMove ? (
         <div className="row wrap">
           {(["hand", "battlefield", "graveyard", "exile", "command", "library"] as const).map((z) => (
-            <button key={z} onClick={() => onMove(z)}>To {z}</button>
+            <button key={z} onClick={() => onMove(z)}>{z === "graveyard" || z === "exile" ? z[0].toUpperCase() + z.slice(1) : `To ${z}`}</button>
           ))}
         </div>
       ) : null}

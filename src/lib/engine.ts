@@ -111,21 +111,7 @@ function commanderIdentity(state: GameState, seat: Seat): string[] {
   return [...ids];
 }
 
-const HOST_ACTIONS = new Set<Action["type"]>([
-  "adjustLife",
-  "setLife",
-  "adjustPoison",
-  "adjustCommanderDamage",
-  "moveCard",
-  "draw",
-  "shuffle",
-  "tap",
-  "addMana",
-  "emptyMana",
-  "setExtraLandDrops",
-  "modifyPT",
-  "addCounter",
-]);
+const HOST_ACTIONS = new Set<Action["type"]>([]);
 
 const NUMBER_WORDS: Record<string, number> = {
   a: 1,
@@ -164,6 +150,7 @@ function normalizeState(state: GameState): void {
   if (state.pendingEnter === undefined) state.pendingEnter = null;
   if (state.pendingScry === undefined) state.pendingScry = null;
   if (state.pendingSearch === undefined) state.pendingSearch = null;
+  if (state.pendingLook === undefined) state.pendingLook = null;
 }
 
 function counterCount(card: CardInst, kind: string): number {
@@ -769,6 +756,7 @@ export function createLobby(maxPlayers: 2 | 3 | 4, hostName: string, hostToken: 
     pendingEnter: null,
     pendingScry: null,
     pendingSearch: null,
+    pendingLook: null,
     drawn: false,
     defs: {},
   };
@@ -931,8 +919,8 @@ function beginPlay(state: GameState): void {
   state.status = "playing";
   state.turn = 1;
   state.active = state.firstPlayer;
-  log(state, "All players kept. First turn begins.");
-  enterPhase(state, "untap");
+  state.phase = "main1";
+  log(state, "All players kept. The table is manual: draw, move cards, scry, search, and change counters yourself.");
 }
 
 export function applyAction(state: GameState, seat: Seat, action: Action): ActionResult {
@@ -963,6 +951,9 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
   }
   if (state.pendingSearch && action.type !== "chooseSearch" && action.type !== "concede") {
     return { ok: false, reason: `${player(state, state.pendingSearch.seat).name} must finish searching their library.` };
+  }
+  if (state.pendingLook && action.type !== "takeFromLibrary" && action.type !== "endSearch" && action.type !== "concede") {
+    return { ok: false, reason: `${player(state, state.pendingLook.seat).name} must finish looking through their library.` };
   }
 
   if (action.type === "chooseEnter") {
@@ -1133,6 +1124,7 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       return { ok: false, reason: "Only the host can use manual table tools." };
     }
     if (action.type === "adjustLife") {
+      if (action.seat !== seat) return { ok: false, reason: "You can change only your own life total." };
       player(state, action.seat).life += action.delta;
       log(state, `${me.name} set ${player(state, action.seat).name}'s life to ${player(state, action.seat).life}.`);
       checkStateBased(state);
@@ -1162,18 +1154,18 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
     if (action.type === "moveCard") {
       const found = findCard(state, action.cardId);
       if (!found || found.index < 0) return { ok: false, reason: "Card not found." };
+      if (found.card.owner !== seat && found.card.controller !== seat) {
+        return { ok: false, reason: "You can move only cards you own or control." };
+      }
       moveCardInternal(state, action.cardId, action.to, action.toSeat ?? found.card.owner);
       log(state, `${me.name} moved ${found.card.name} to ${action.to}.`);
       checkStateBased(state);
       return { ok: true, state };
     }
     if (action.type === "draw") {
-      const wait = requirePriority(state, seat);
-      if (wait) return { ok: false, reason: wait };
       const err = drawCards(state, seat, action.count ?? 1);
       if (err) return { ok: true, state };
       log(state, `${me.name} draws ${action.count ?? 1} from their library.`);
-      givePriority(state, seat);
       return { ok: true, state };
     }
     if (action.type === "shuffle") {
@@ -1184,7 +1176,32 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
     if (action.type === "tap") {
       const found = findCard(state, action.cardId);
       if (!found || found.zone !== "battlefield") return { ok: false, reason: "Only permanents on the battlefield can be tapped or untapped." };
+      if (found.card.controller !== seat && found.card.owner !== seat) return { ok: false, reason: "You can tap only permanents you control." };
       found.card.tapped = action.tapped;
+      return { ok: true, state };
+    }
+    if (action.type === "scry") {
+      beginScry(state, seat, action.count ?? 1);
+      return { ok: true, state };
+    }
+    if (action.type === "startSearch") {
+      state.pendingLook = { seat };
+      log(state, `${me.name} looks through their library.`);
+      return { ok: true, state };
+    }
+    if (action.type === "takeFromLibrary") {
+      if (!state.pendingLook || state.pendingLook.seat !== seat) return { ok: false, reason: "Search your library first." };
+      const idx = me.library.findIndex((card) => card.id === action.cardId);
+      if (idx < 0) return { ok: false, reason: "That card is not in your library." };
+      moveCardInternal(state, action.cardId, action.to, seat);
+      log(state, `${me.name} takes ${me.hand.concat(me.battlefield, me.graveyard, me.exile).find((card) => card.id === action.cardId)?.name ?? "a card"} from their library to ${action.to}.`);
+      return { ok: true, state };
+    }
+    if (action.type === "endSearch") {
+      if (!state.pendingLook || state.pendingLook.seat !== seat) return { ok: false, reason: "No library search is open." };
+      me.library = shuffle(me.library);
+      state.pendingLook = null;
+      log(state, `${me.name} shuffles their library.`);
       return { ok: true, state };
     }
     if (action.type === "addMana") {
@@ -1213,6 +1230,7 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       if (action.cardId) {
         const found = findCard(state, action.cardId);
         if (!found || found.zone !== "battlefield") return { ok: false, reason: "Counters go on permanents on the battlefield." };
+        if (found.card.controller !== seat && found.card.owner !== seat) return { ok: false, reason: "You can put counters only on permanents you control." };
         addCardCounters(found.card, action.counter, action.amount);
         log(state, `${me.name} puts ${action.amount} ${action.counter} counter(s) on ${found.card.name}.`);
         checkStateBased(state);

@@ -56,6 +56,10 @@ export function publicState(state: GameState, seat: Seat | null, version = 0): P
           })
           .map((card) => pubCard(card, state.defs))
       : null;
+  const lookCards =
+    seat !== null && state.pendingLook?.seat === seat
+      ? state.players[seat].library.map((card) => pubCard(card, state.defs))
+      : null;
   return {
     ...rest,
     you: seat,
@@ -63,6 +67,7 @@ export function publicState(state: GameState, seat: Seat | null, version = 0): P
     stack: stack.map((item) => ({ ...item, def: state.defs[item.card.name] ?? null })),
     scryCards,
     searchCards,
+    lookCards,
     catalogHint: "Card names, mana costs, types, oracle text, color identity, and power/toughness come from Scryfall.",
     version,
   };
