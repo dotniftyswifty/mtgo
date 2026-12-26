@@ -33,6 +33,10 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .prefab { display: grid; text-align: left; gap: 0.35rem; min-height: 92px; padding: 0.55rem; }
 .prefab-art { display: flex; gap: 0.35rem; justify-content: center; }
 .prefab-art img { width: 100%; max-width: 168px; border-radius: 10px; display: block; background: #0b1c16; }
+.prefab-multi { background: #244c3c; border: 1px solid #3d6b56; border-radius: 8px; }
+.prefab-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
+.prefab-choice { display: grid; gap: 0.25rem; padding: 0.3rem; text-align: center; }
+.prefab-choice img { width: 100%; border-radius: 8px; display: block; background: #0b1c16; }
 .table { padding: 0.8rem; display: grid; gap: 0.8rem; }
 .topbar { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
 .topbar span { margin-left: 0.8rem; color: var(--muted); }

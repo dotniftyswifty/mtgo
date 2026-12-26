@@ -98,13 +98,18 @@ export async function submitDeck(
   if (payload.prefabId) {
     const prefab = prefabs.find((p) => p.id === payload.prefabId);
     if (!prefab) throw Object.assign(new Error("Unknown prefab deck."), { status: 400 });
-    commanders = prefab.commanders.map((c) => c.name);
+    const options = prefab.commanders.map((c) => c.name);
+    const requested = (payload.commanders ?? []).filter((name) => options.includes(name));
+    if (options.length > 1 && requested.length !== 1) {
+      throw Object.assign(new Error(`Choose one commander for ${prefab.name}: ${options.join(", ")}.`), { status: 400 });
+    }
+    commanders = requested.length ? requested : options.slice(0, 1);
     const counts = new Map<string, number>();
     for (const entry of [...prefab.commanders, ...prefab.main]) {
       counts.set(entry.name, (counts.get(entry.name) ?? 0) + entry.count);
     }
     cards = [...counts.entries()].map(([name, count]) => ({ name, count }));
-    deckName = prefab.name;
+    deckName = commanders[0] ? `${prefab.name} (${commanders[0]})` : prefab.name;
   } else if (payload.paste) {
     const { parseDecklist } = await import("./deck");
     const parsed = parseDecklist(payload.paste);
