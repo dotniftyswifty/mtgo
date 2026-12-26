@@ -1,4 +1,4 @@
-import { canPay, hasKeyword, isCreature, isInstant, isLand, manaAbilities } from "./mana";
+import { canBlockAttacker, canPay, hasKeyword, isCreature, isInstant, isLand, manaAbilities } from "./mana";
 import type { Action, CardDef, CardInst, Color, GameState, PlayerState, Seat } from "./types";
 
 function defOf(state: GameState, name: string): CardDef | null {
@@ -87,8 +87,25 @@ export function nextAiAction(state: GameState, seat: Seat): Action | null {
 
   if (state.phase === "blockers" && state.blockersNeeded.includes(seat) && !state.blockersDone.includes(seat)) {
     const waiting = state.blockersNeeded.find((s) => !state.blockersDone.includes(s));
-    if (waiting === seat) return { type: "declareBlockers", blocks: [] };
-    return null;
+    if (waiting !== seat) return null;
+    const attackers = state.players[state.active].battlefield.filter((card) => card.attacking === seat);
+    const used = new Set<string>();
+    const blocks: Array<{ cardId: string; attackerId: string }> = [];
+    for (const attacker of attackers) {
+      const aDef = defOf(state, attacker.name);
+      const menace = hasKeyword(aDef, "Menace");
+      const candidates = me.battlefield.filter((blocker) => {
+        if (used.has(blocker.id) || blocker.tapped) return false;
+        return !canBlockAttacker(defOf(state, blocker.name), aDef);
+      });
+      const needed = menace ? 2 : 1;
+      if (candidates.length < needed) continue;
+      for (const blocker of candidates.slice(0, needed)) {
+        used.add(blocker.id);
+        blocks.push({ cardId: blocker.id, attackerId: attacker.id });
+      }
+    }
+    return { type: "declareBlockers", blocks };
   }
 
   if (state.priority !== seat) return null;

@@ -167,7 +167,26 @@ export function isPermanent(def: CardDef | null): boolean {
 export function hasKeyword(def: CardDef | null, keyword: string): boolean {
   if (!def) return false;
   if (def.keywords.some((k) => k.toLowerCase() === keyword.toLowerCase())) return true;
-  return new RegExp(`\\b${keyword}\\b`, "i").test(def.oracle_text);
+  const texts = [def.oracle_text, ...(def.card_faces ?? []).map((face) => face.oracle_text)];
+  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const ability = new RegExp(`(?:^|[\\n,])\\s*${escaped}\\b`, "i");
+  const granted = new RegExp(`\\b(?:has|have|gains?)\\s+${escaped}\\b`, "i");
+  return texts.some((text) => ability.test(text ?? "") || granted.test(text ?? ""));
+}
+
+export function cantBeBlocked(def: CardDef | null): boolean {
+  if (!def) return false;
+  const text = `${def.oracle_text}\n${(def.card_faces ?? []).map((face) => face.oracle_text).join("\n")}`;
+  return /can't be blocked/i.test(text);
+}
+
+export function canBlockAttacker(blocker: CardDef | null, attacker: CardDef | null): string | null {
+  if (!isCreature(blocker)) return "Only creatures can block.";
+  if (cantBeBlocked(attacker)) return `${attacker?.name ?? "That creature"} can't be blocked.`;
+  if (hasKeyword(attacker, "Flying") && !hasKeyword(blocker, "Flying") && !hasKeyword(blocker, "Reach")) {
+    return `${blocker?.name ?? "That creature"} cannot block ${attacker?.name ?? "that creature"} because it has flying.`;
+  }
+  return null;
 }
 
 export function canBeCommander(def: CardDef | null): boolean {

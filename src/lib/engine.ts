@@ -1,4 +1,5 @@
 import {
+  canBlockAttacker,
   canPay,
   emptyMana,
   hasKeyword,
@@ -103,12 +104,119 @@ function commanderIdentity(state: GameState, seat: Seat): string[] {
   return [...ids];
 }
 
+const HOST_ACTIONS = new Set<Action["type"]>([
+  "adjustLife",
+  "setLife",
+  "adjustPoison",
+  "adjustCommanderDamage",
+  "moveCard",
+  "draw",
+  "shuffle",
+  "tap",
+  "addMana",
+  "emptyMana",
+  "setExtraLandDrops",
+  "modifyPT",
+  "addCounter",
+]);
+
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1,
+  an: 1,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+};
+
+function ensureCard(card: CardInst): CardInst {
+  if (!card.counters) card.counters = {};
+  return card;
+}
+
+function ensurePlayer(p: PlayerState): PlayerState {
+  if (!p.counters) p.counters = {};
+  for (const zone of [p.library, p.hand, p.battlefield, p.graveyard, p.exile, p.command]) {
+    for (const card of zone) ensureCard(card);
+  }
+  return p;
+}
+
+function normalizeState(state: GameState): void {
+  for (const p of state.players) ensurePlayer(p);
+  for (const item of state.stack) ensureCard(item.card);
+}
+
+function counterCount(card: CardInst, kind: string): number {
+  return ensureCard(card).counters[kind] ?? 0;
+}
+
+function playerHasCounters(p: PlayerState): boolean {
+  if (p.poison > 0) return true;
+  return Object.values(p.counters ?? {}).some((n) => n > 0);
+}
+
+function cardHasCounters(card: CardInst): boolean {
+  return Object.values(ensureCard(card).counters).some((n) => n > 0);
+}
+
+function cancelPlusMinus(card: CardInst): void {
+  ensureCard(card);
+  const plus = card.counters["+1/+1"] ?? 0;
+  const minus = card.counters["-1/-1"] ?? 0;
+  const cancel = Math.min(plus, minus);
+  if (!cancel) return;
+  card.counters["+1/+1"] = plus - cancel;
+  card.counters["-1/-1"] = minus - cancel;
+  if (!card.counters["+1/+1"]) delete card.counters["+1/+1"];
+  if (!card.counters["-1/-1"]) delete card.counters["-1/-1"];
+}
+
+function addCardCounters(card: CardInst, kind: string, amount: number): void {
+  ensureCard(card);
+  const next = Math.max(0, (card.counters[kind] ?? 0) + amount);
+  if (next) card.counters[kind] = next;
+  else delete card.counters[kind];
+  if (kind === "+1/+1" || kind === "-1/-1") cancelPlusMinus(card);
+}
+
 function currentPower(state: GameState, card: CardInst): number {
-  return printedPower(defOf(state, card.name)) + card.powerMod;
+  return printedPower(defOf(state, card.name)) + card.powerMod + counterCount(card, "+1/+1") - counterCount(card, "-1/-1");
 }
 
 function currentToughness(state: GameState, card: CardInst): number {
-  return printedToughness(defOf(state, card.name)) + card.toughnessMod;
+  return printedToughness(defOf(state, card.name)) + card.toughnessMod + counterCount(card, "+1/+1") - counterCount(card, "-1/-1");
+}
+
+function parseCount(raw: string): number | null {
+  if (/^\d+$/.test(raw)) return Number(raw);
+  return NUMBER_WORDS[raw.toLowerCase()] ?? null;
+}
+
+function applyEntersWithCounters(state: GameState, card: CardInst): void {
+  const def = defOf(state, card.name);
+  if (!def) return;
+  ensureCard(card);
+  const text = `${def.oracle_text}\n${(def.card_faces ?? []).map((face) => face.oracle_text).join("\n")}`;
+  const plus = text.match(/enters(?: the battlefield)?(?: tapped)? with ([a-z]+|\d+) \+1\/\+1 counters?/i);
+  if (plus) {
+    const n = parseCount(plus[1]);
+    if (n) addCardCounters(card, "+1/+1", n);
+  }
+  const minus = text.match(/enters(?: the battlefield)?(?: tapped)? with ([a-z]+|\d+) -1\/-1 counters?/i);
+  if (minus) {
+    const n = parseCount(minus[1]);
+    if (n) addCardCounters(card, "-1/-1", n);
+  }
+  if (/\bPlaneswalker\b/.test(def.type_line) && def.loyalty && /^\d+$/.test(def.loyalty)) {
+    addCardCounters(card, "loyalty", Number(def.loyalty));
+  }
 }
 
 function shuffle<T>(list: T[]): T[] {
@@ -233,9 +341,11 @@ function moveCardInternal(state: GameState, cardId: string, to: ZoneName, toSeat
   card.blocking = null;
   card.powerMod = 0;
   card.toughnessMod = 0;
+  card.counters = {};
   if (to === "battlefield") {
     card.summoningSick = isCreature(defOf(state, card.name));
     dest.battlefield.push(card);
+    applyEntersWithCounters(state, card);
   } else {
     card.summoningSick = false;
     dest[to].push(card);
@@ -456,7 +566,9 @@ function resolveSpell(state: GameState, item: StackItem): void {
   if (isPermanent(def) && !isLand(def)) {
     item.card.summoningSick = isCreature(def);
     item.card.tapped = false;
+    item.card.counters = {};
     controller.battlefield.push(item.card);
+    applyEntersWithCounters(state, item.card);
     log(state, `${item.card.name} resolves and enters the battlefield. Apply any unique rules text by hand.`);
   } else {
     controller.graveyard.push(item.card);
@@ -517,6 +629,7 @@ export function blankPlayer(seat: Seat, name: string, token: string): PlayerStat
     ai: false,
     life: 40,
     poison: 0,
+    counters: {},
     commanderDamage: {},
     mana: emptyMana(),
     landsPlayed: 0,
@@ -563,6 +676,7 @@ function makeCard(name: string, owner: Seat, commanderKey: string | null): CardI
     damage: 0,
     powerMod: 0,
     toughnessMod: 0,
+    counters: {},
     attacking: null,
     blocking: null,
     isCommander: !!commanderKey,
@@ -676,6 +790,7 @@ export function applyAction(state: GameState, seat: Seat, action: Action): Actio
 }
 
 function applyActionInner(state: GameState, seat: Seat, action: Action): ActionResult {
+  normalizeState(state);
   const me = player(state, seat);
 
   if (action.type === "startGame") return startGame(state, seat);
@@ -767,6 +882,9 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
 
   // Manual table actions stay available during play so unique card text can be resolved.
   if (state.status === "playing" || state.status === "mulligan") {
+    if (HOST_ACTIONS.has(action.type) && seat !== state.hostSeat) {
+      return { ok: false, reason: "Only the host can use manual table tools." };
+    }
     if (action.type === "adjustLife") {
       player(state, action.seat).life += action.delta;
       log(state, `${me.name} set ${player(state, action.seat).name}'s life to ${player(state, action.seat).life}.`);
@@ -780,7 +898,10 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       return { ok: true, state };
     }
     if (action.type === "adjustPoison") {
-      player(state, action.seat).poison = Math.max(0, player(state, action.seat).poison + action.delta);
+      const target = player(state, action.seat);
+      target.poison = Math.max(0, target.poison + action.delta);
+      if (target.poison) target.counters.poison = target.poison;
+      else delete target.counters.poison;
       checkStateBased(state);
       return { ok: true, state };
     }
@@ -840,6 +961,31 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       checkStateBased(state);
       return { ok: true, state };
     }
+    if (action.type === "addCounter") {
+      if (!action.counter.trim()) return { ok: false, reason: "Name the counter." };
+      if (action.cardId) {
+        const found = findCard(state, action.cardId);
+        if (!found || found.zone !== "battlefield") return { ok: false, reason: "Counters go on permanents on the battlefield." };
+        addCardCounters(found.card, action.counter, action.amount);
+        log(state, `${me.name} puts ${action.amount} ${action.counter} counter(s) on ${found.card.name}.`);
+        checkStateBased(state);
+        return { ok: true, state };
+      }
+      if (action.seat === undefined) return { ok: false, reason: "Choose a permanent or a player for the counter." };
+      const target = player(state, action.seat);
+      if (action.counter === "poison") {
+        target.poison = Math.max(0, target.poison + action.amount);
+        if (target.poison) target.counters.poison = target.poison;
+        else delete target.counters.poison;
+      } else {
+        const next = Math.max(0, (target.counters[action.counter] ?? 0) + action.amount);
+        if (next) target.counters[action.counter] = next;
+        else delete target.counters[action.counter];
+      }
+      log(state, `${me.name} puts ${action.amount} ${action.counter} counter(s) on ${target.name}.`);
+      checkStateBased(state);
+      return { ok: true, state };
+    }
     if (action.type === "scoopCommander") {
       const found = findCard(state, action.cardId);
       if (!found || !found.card.isCommander) return { ok: false, reason: "That is not a commander." };
@@ -852,6 +998,52 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       }
       if (state.pendingCommander?.cardId === action.cardId) state.pendingCommander = null;
       offerCommanderReturn(state);
+      return { ok: true, state };
+    }
+    if (action.type === "proliferate") {
+      if (seat !== state.hostSeat) {
+        const wait = requirePriority(state, seat);
+        if (wait) return { ok: false, reason: wait };
+      }
+      const seenCards = new Set<string>();
+      const seenSeats = new Set<Seat>();
+      for (const cardId of action.cardIds) {
+        if (seenCards.has(cardId)) return { ok: false, reason: "Choose each permanent only once." };
+        seenCards.add(cardId);
+        const found = findCard(state, cardId);
+        if (!found || found.zone !== "battlefield") return { ok: false, reason: "Proliferate chooses permanents on the battlefield." };
+        if (!cardHasCounters(found.card)) return { ok: false, reason: `${found.card.name} has no counters to proliferate.` };
+      }
+      for (const targetSeat of action.seats) {
+        if (seenSeats.has(targetSeat)) return { ok: false, reason: "Choose each player only once." };
+        seenSeats.add(targetSeat);
+        const target = state.players[targetSeat];
+        if (!target || target.lost) return { ok: false, reason: "Choose a living player." };
+        if (!playerHasCounters(target)) return { ok: false, reason: `${target.name} has no counters to proliferate.` };
+      }
+      for (const cardId of action.cardIds) {
+        const found = findCard(state, cardId)!;
+        for (const [kind, amount] of Object.entries(found.card.counters)) {
+          if (amount > 0) addCardCounters(found.card, kind, 1);
+        }
+      }
+      for (const targetSeat of action.seats) {
+        const target = player(state, targetSeat);
+        if (target.poison > 0) {
+          target.poison += 1;
+          target.counters.poison = target.poison;
+        }
+        for (const [kind, amount] of Object.entries(target.counters)) {
+          if (kind === "poison") continue;
+          if (amount > 0) target.counters[kind] = amount + 1;
+        }
+      }
+      log(
+        state,
+        `${me.name} proliferates${action.cardIds.length || action.seats.length ? "" : " and chooses nothing"}.`,
+      );
+      checkStateBased(state);
+      if (seat === state.priority) givePriority(state, seat);
       return { ok: true, state };
     }
   }
@@ -965,7 +1157,10 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       from: action.from,
       taxPaid: tax,
     });
-    log(state, `${me.name} casts ${card.name}${tax ? ` (commander tax {${tax}})` : ""}. Respond or pass.`);
+    log(
+      state,
+      `${me.name} casts ${card.name}${tax ? ` (commander tax {${tax}})` : ""}. It is on the stack. Other players may respond with an instant or flash before it resolves.`,
+    );
     givePriority(state, seat);
     return { ok: true, state };
   }
@@ -1010,9 +1205,13 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
     if (state.blockersDone.includes(seat)) return { ok: false, reason: "You already declared blockers." };
     const waiting = state.blockersNeeded.find((s) => !state.blockersDone.includes(s));
     if (waiting !== seat) return { ok: false, reason: `Waiting for ${player(state, waiting ?? seat).name} to declare blockers first.` };
+    const used = new Set<string>();
+    const blockersByAttacker = new Map<string, number>();
     for (const block of action.blocks) {
       const blocker = me.battlefield.find((c) => c.id === block.cardId);
       if (!blocker) return { ok: false, reason: "You can block only with creatures you control." };
+      if (used.has(blocker.id)) return { ok: false, reason: `${blocker.name} cannot block more than one creature.` };
+      used.add(blocker.id);
       if (blocker.tapped) return { ok: false, reason: `${blocker.name} is tapped and cannot block.` };
       const attackerFound = findCard(state, block.attackerId);
       if (!attackerFound || attackerFound.card.attacking !== seat) {
@@ -1020,8 +1219,16 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       }
       const bDef = defOf(state, blocker.name);
       const aDef = defOf(state, attackerFound.card.name);
-      if (hasKeyword(aDef, "Flying") && !hasKeyword(bDef, "Flying") && !hasKeyword(bDef, "Reach")) {
-        return { ok: false, reason: `${blocker.name} cannot block ${attackerFound.card.name} because it has flying.` };
+      if (!isCreature(bDef)) return { ok: false, reason: `${blocker.name} is not a creature.` };
+      const illegal = canBlockAttacker(bDef, aDef);
+      if (illegal) return { ok: false, reason: illegal };
+      blockersByAttacker.set(block.attackerId, (blockersByAttacker.get(block.attackerId) ?? 0) + 1);
+    }
+    for (const [attackerId, count] of blockersByAttacker) {
+      const attackerFound = findCard(state, attackerId);
+      if (!attackerFound) continue;
+      if (hasKeyword(defOf(state, attackerFound.card.name), "Menace") && count < 2) {
+        return { ok: false, reason: `${attackerFound.card.name} has menace and can't be blocked except by two or more creatures.` };
       }
     }
     for (const block of action.blocks) {

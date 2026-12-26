@@ -37,9 +37,11 @@ Prefab choices are official Commander preconstructed decks, including Counter Bl
 
 ## Rules
 
-The engine enforces Commander setup, turn structure, priority and the stack for casting and responding, one land per turn, mana payment, commander tax, summoning sickness, combat against a chosen opponent, zones, and loss from 0 life, 21 commander damage, poison, or an empty library.
+The engine enforces Commander setup, turn structure, priority and the stack for casting and responding, one land per turn, mana payment, commander tax, summoning sickness, combat against a chosen opponent, flying and reach, menace, +1/+1 and -1/-1 counters, proliferate, zones, and loss from 0 life, 21 commander damage, poison, or an empty library.
 
-Unique card text is shown on the card. Resolve those effects with the manual table tools. The table does not pretend to automate every card.
+When a spell is cast it goes on the stack. Other players may respond with an instant or a card with flash before it resolves. A creature with flying can be blocked only by a creature with flying or reach. Creatures attack players, not other creatures.
+
+Unique card text is shown on the card. Only the host can use the remaining manual table tools. The table does not pretend to automate every card.
 
 ## Tests
 
