@@ -5,6 +5,7 @@ import { validateDeck, type DeckEntry } from "./deck";
 import { publicState, seatFromToken } from "./view";
 import type { Action, GameState, PublicState } from "./types";
 import prefabs from "../data/prefabs.json";
+import { resolveCardImages } from "./scryfall";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -136,13 +137,18 @@ export async function act(code: string, token: string, action: Action): Promise<
   return publicState(result.state, seat, refreshed?.version ?? room.version + 1);
 }
 
-export function listPrefabs() {
+export async function listPrefabs() {
+  const commanderNames = [...new Set(prefabs.flatMap((p) => p.commanders.map((c) => c.name)))];
+  const images = await resolveCardImages(commanderNames);
   return prefabs.map((p) => ({
     id: p.id,
     name: p.name,
     set: p.set,
     releaseDate: p.releaseDate,
-    commanders: p.commanders,
+    commanders: p.commanders.map((c) => ({
+      ...c,
+      image: images.get(c.name) ?? `/api/cards/image?name=${encodeURIComponent(c.name)}`,
+    })),
     source: p.source,
   }));
 }

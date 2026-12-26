@@ -31,7 +31,7 @@ Create a room, choose 2, 3, or 4 players, then share the room link. Each player 
 
 ## Cards
 
-Card names, mana costs, types, oracle text, color identity, and power/toughness come from Scryfall. Card images are not bundled.
+Card names, mana costs, types, oracle text, color identity, power/toughness, and card pictures come from Scryfall. The table shows the printed card PNG, including each precon commander's card on the deck picker.
 
 Prefab choices are official Commander preconstructed decks, including Counter Blitz (FINAL FANTASY X). Players can also paste their own 100-card list. Current Commander banned cards are rejected.
 

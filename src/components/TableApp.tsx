@@ -1,10 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Action, Color, PublicCard, PublicPlayer, PublicState, Seat } from "@/lib/types";
+import type { Action, CardDef, Color, PublicCard, PublicPlayer, PublicState, Seat } from "@/lib/types";
 import { PHASE_LABEL } from "@/lib/types";
 
-type Prefab = { id: string; name: string; set: string; commanders: Array<{ name: string }> };
+type Prefab = { id: string; name: string; set: string; commanders: Array<{ name: string; image?: string | null }> };
+
+function cardImageSrc(card: { name: string; def: CardDef | null }, face: "front" | "back" = "front") {
+  if (face === "back" && card.def?.image_png_back) return card.def.image_png_back;
+  if (face === "front" && card.def?.image_png) return card.def.image_png;
+  const params = new URLSearchParams({ name: card.name });
+  if (face === "back") params.set("face", "back");
+  return `/api/cards/image?${params.toString()}`;
+}
 
 async function api(path: string, init?: RequestInit) {
   const res = await fetch(path, init);
@@ -176,6 +184,15 @@ export function TableApp({ code }: { code: string }) {
           <div className="prefab-grid">
             {prefabs.map((p) => (
               <button key={p.id} className="prefab" onClick={() => submitPrefab(p.id)}>
+                <span className="prefab-art">
+                  {p.commanders.map((c) => (
+                    <img
+                      key={c.name}
+                      src={c.image || `/api/cards/image?name=${encodeURIComponent(c.name)}`}
+                      alt={c.name}
+                    />
+                  ))}
+                </span>
                 <strong>{p.name}</strong>
                 <span>{p.commanders.map((c) => c.name).join(" + ")}</span>
                 <small>{p.set}</small>
@@ -550,12 +567,18 @@ function ManaTap({ card, onTapMana }: { card: PublicCard; onTapMana: (card: Publ
 }
 
 function CardTile({ card, onClick }: { card: PublicCard; onClick: () => void }) {
+  const [failed, setFailed] = useState(false);
   return (
-    <button className={`card ${card.tapped ? "tapped" : ""}`} onClick={onClick}>
-      <strong>{card.name}</strong>
-      <span>{card.def?.mana_cost || "—"}</span>
-      <small>{card.def?.type_line}</small>
-      {card.def?.power ? <em>{card.def.power}/{card.def.toughness}</em> : null}
+    <button className={`card ${card.tapped ? "tapped" : ""}`} onClick={onClick} title={card.name}>
+      {failed ? (
+        <>
+          <strong>{card.name}</strong>
+          <span>{card.def?.mana_cost || "—"}</span>
+          <small>{card.def?.type_line}</small>
+        </>
+      ) : (
+        <img src={cardImageSrc(card)} alt={card.name} onError={() => setFailed(true)} />
+      )}
       {card.attacking !== null ? <small>Attacking seat {card.attacking + 1}</small> : null}
     </button>
   );
@@ -575,6 +598,8 @@ function CardDetail({
   return (
     <aside className="detail">
       <button className="close" onClick={onClose}>Close</button>
+      <img className="detail-art" src={cardImageSrc(card)} alt={card.name} />
+      {card.def?.image_png_back ? <img className="detail-art" src={cardImageSrc(card, "back")} alt={`${card.name} back`} /> : null}
       <h2>{card.name}</h2>
       <p>{card.def?.mana_cost} · {card.def?.type_line}</p>
       <p>Color identity: {(card.def?.color_identity ?? []).join("") || "C"}</p>

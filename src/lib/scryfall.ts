@@ -4,6 +4,12 @@ import type { CardDef } from "./types";
 
 const memory = new Map<string, CardDef>();
 
+function imagePng(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const png = (value as { png?: unknown }).png;
+  return typeof png === "string" && png.startsWith("https://") ? png : null;
+}
+
 function compact(card: Record<string, unknown>): CardDef {
   const facesRaw = Array.isArray(card.card_faces) ? (card.card_faces as Record<string, unknown>[]) : [];
   const faces = facesRaw.map((f) => ({
@@ -15,6 +21,7 @@ function compact(card: Record<string, unknown>): CardDef {
     power: (f.power as string | null) ?? null,
     toughness: (f.toughness as string | null) ?? null,
     loyalty: (f.loyalty as string | null) ?? null,
+    image_png: imagePng(f.image_uris),
   }));
   const legalities = (card.legalities ?? {}) as Record<string, string>;
   return {
@@ -31,9 +38,15 @@ function compact(card: Record<string, unknown>): CardDef {
     keywords: Array.isArray(card.keywords) ? (card.keywords as string[]) : [],
     produced_mana: Array.isArray(card.produced_mana) ? (card.produced_mana as string[]) : [],
     layout: (card.layout as string | null) ?? null,
+    image_png: imagePng(card.image_uris) ?? faces[0]?.image_png ?? null,
+    image_png_back: faces[1]?.image_png ?? null,
     card_faces: faces.length ? faces : null,
     legal_commander: legalities.commander,
   };
+}
+
+function hasCardImage(def: CardDef | null | undefined): def is CardDef {
+  return Boolean(def?.image_png);
 }
 
 async function cacheGet(name: string): Promise<CardDef | null> {
@@ -81,7 +94,7 @@ async function scryfallFetch(url: string, init?: RequestInit): Promise<Response>
 
 export async function resolveCard(name: string): Promise<CardDef | null> {
   const cached = await cacheGet(name);
-  if (cached) return cached;
+  if (hasCardImage(cached)) return cached;
   const exact = await scryfallFetch(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(name)}`);
   if (exact.ok) {
     const def = compact((await exact.json()) as Record<string, unknown>);
@@ -94,7 +107,7 @@ export async function resolveCard(name: string): Promise<CardDef | null> {
     await cachePut(def);
     return def;
   }
-  return null;
+  return cached;
 }
 
 export async function resolveCards(names: string[]): Promise<{ found: Map<string, CardDef>; missing: string[] }> {
@@ -103,7 +116,7 @@ export async function resolveCards(names: string[]): Promise<{ found: Map<string
   const need: string[] = [];
   for (const name of names) {
     const cached = await cacheGet(name);
-    if (cached) found.set(name, cached);
+    if (hasCardImage(cached)) found.set(name, cached);
     else need.push(name);
   }
   for (let i = 0; i < need.length; i += 75) {
@@ -175,4 +188,21 @@ export async function searchCards(query: string): Promise<CardDef[]> {
 
 export function getDef(name: string, extras?: Map<string, CardDef>): CardDef | null {
   return extras?.get(name) ?? catalogLookup(name) ?? memory.get(name.toLowerCase()) ?? null;
+}
+
+export async function resolveCardImage(name: string, face: "front" | "back" = "front"): Promise<string | null> {
+  const def = await resolveCard(name);
+  if (!def) return null;
+  if (face === "back") return def.image_png_back ?? def.image_png ?? null;
+  return def.image_png ?? null;
+}
+
+export async function resolveCardImages(names: string[]): Promise<Map<string, string>> {
+  const { found } = await resolveCards(names);
+  const images = new Map<string, string>();
+  for (const name of names) {
+    const def = found.get(name) ?? found.get(name.split(" // ")[0]);
+    if (def?.image_png) images.set(name, def.image_png);
+  }
+  return images;
 }
