@@ -37,8 +37,11 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .prefab-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
 .prefab-choice { display: grid; gap: 0.25rem; padding: 0.3rem; text-align: center; }
 .prefab-choice img { width: 100%; border-radius: 8px; display: block; background: #0b1c16; }
-.table { padding: 0.8rem; display: grid; gap: 0.8rem; }
-.topbar { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
+.table { padding: 0.8rem 0.8rem 5.5rem; display: grid; gap: 0.8rem; }
+.topbar { display: flex; justify-content: space-between; gap: 1rem; align-items: center; position: sticky; top: 0; z-index: 15; background: rgba(12, 36, 28, 0.96); padding: 0.45rem 0; }
+.pass-dock { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 40; display: flex; gap: 0.6rem; align-items: center; background: rgba(12, 36, 28, 0.96); border: 1px solid #d7b56d; border-radius: 999px; padding: 0.45rem 0.7rem; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.pass-dock span { color: var(--muted); }
+.cast-controls { display: grid; gap: 0.3rem; }
 .topbar span { margin-left: 0.8rem; color: var(--muted); }
 .turn-banner { background: rgba(12, 36, 28, 0.92); border: 1px solid #2f5a48; border-radius: 16px; padding: 1rem 1.1rem; }
 .turn-banner.yours { border-color: var(--gold); box-shadow: 0 0 0 1px rgba(215, 181, 109, 0.35); }
@@ -72,7 +75,7 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .banner { padding: 0.6rem 0.8rem; border-radius: 10px; }
 .banner.error { background: #4a2420; }
 .banner.ok { background: #1d4a32; }
-.detail { position: fixed; right: 1rem; bottom: 1rem; width: min(380px, calc(100% - 2rem)); max-height: 80vh; overflow: auto; z-index: 5; }
+.detail { position: fixed; right: 1rem; bottom: 5.2rem; width: min(380px, calc(100% - 2rem)); max-height: 80vh; overflow: auto; z-index: 5; }
 .detail-art { width: 100%; border-radius: 12px; display: block; margin: 0.4rem 0 0.8rem; background: #0b1c16; }
 .detail pre { white-space: pre-wrap; font-family: Georgia, serif; }
 .hint { color: var(--gold); }

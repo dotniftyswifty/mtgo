@@ -12,6 +12,12 @@ import {
   printedPower,
   printedToughness,
 } from "./mana";
+import {
+  handMatchesReveal,
+  isBasicLand,
+  parseOracle,
+  shouldEnterTapped,
+} from "./oracle";
 import type {
   Action,
   ActionResult,
@@ -22,6 +28,7 @@ import type {
   Phase,
   PlayerState,
   Seat,
+  SpellTarget,
   StackItem,
   ZoneName,
 } from "./types";
@@ -150,7 +157,13 @@ function ensurePlayer(p: PlayerState): PlayerState {
 
 function normalizeState(state: GameState): void {
   for (const p of state.players) ensurePlayer(p);
-  for (const item of state.stack) ensureCard(item.card);
+  for (const item of state.stack) {
+    ensureCard(item.card);
+    if (!item.targets) item.targets = [];
+  }
+  if (state.pendingEnter === undefined) state.pendingEnter = null;
+  if (state.pendingScry === undefined) state.pendingScry = null;
+  if (state.pendingSearch === undefined) state.pendingSearch = null;
 }
 
 function counterCount(card: CardInst, kind: string): number {
@@ -217,6 +230,133 @@ function applyEntersWithCounters(state: GameState, card: CardInst): void {
   if (/\bPlaneswalker\b/.test(def.type_line) && def.loyalty && /^\d+$/.test(def.loyalty)) {
     addCardCounters(card, "loyalty", Number(def.loyalty));
   }
+  for (const extra of parseOracle(def).enterCounters) addCardCounters(card, extra.counter, extra.count);
+}
+
+function applyEnterReplacement(state: GameState, card: CardInst, seat: Seat): void {
+  const parsed = parseOracle(defOf(state, card.name));
+  const tapped = shouldEnterTapped(state, seat, card.id, parsed.enterTapped);
+  if (tapped === "choice" && parsed.enterTapped && (parsed.enterTapped.kind === "payLife" || parsed.enterTapped.kind === "reveal")) {
+    card.tapped = true;
+    if (parsed.enterTapped.kind === "reveal" && !handMatchesReveal(player(state, seat), parsed.enterTapped.types, state.defs)) {
+      log(state, `${card.name} enters tapped.`);
+      return;
+    }
+    state.pendingEnter = {
+      seat,
+      cardId: card.id,
+      kind: parsed.enterTapped.kind,
+      life: parsed.enterTapped.kind === "payLife" ? parsed.enterTapped.life : undefined,
+      types: parsed.enterTapped.kind === "reveal" ? parsed.enterTapped.types : undefined,
+    };
+    log(state, `${card.name} needs an as-enters choice.`);
+    return;
+  }
+  card.tapped = tapped === true;
+  if (card.tapped) log(state, `${card.name} enters tapped.`);
+}
+
+function beginScry(state: GameState, seat: Seat, count: number): void {
+  const top = player(state, seat).library.slice(0, count);
+  if (!top.length) return;
+  state.pendingScry = { seat, cardIds: top.map((card) => card.id) };
+  log(state, `${player(state, seat).name} scries ${top.length}.`);
+}
+
+function applyEffects(
+  state: GameState,
+  seat: Seat,
+  effects: ReturnType<typeof parseOracle>["spell"],
+  targets: SpellTarget[],
+): void {
+  const me = player(state, seat);
+  for (const effect of effects) {
+    if (effect.kind === "draw") {
+      const who = effect.who === "targetPlayer" ? targets.find((t) => t.kind === "player") : { kind: "player" as const, seat };
+      if (who?.kind === "player") drawCards(state, who.seat, effect.count);
+    }
+    if (effect.kind === "gainLife") {
+      me.life += effect.count;
+      log(state, `${me.name} gains ${effect.count} life.`);
+    }
+    if (effect.kind === "loseLife") {
+      const who = effect.who === "targetPlayer" ? targets.find((t) => t.kind === "player") : { kind: "player" as const, seat };
+      if (who?.kind === "player") {
+        player(state, who.seat).life -= effect.count;
+        log(state, `${player(state, who.seat).name} loses ${effect.count} life.`);
+      }
+    }
+    if (effect.kind === "damageAny" || effect.kind === "damageCreature") {
+      const target = targets[0];
+      if (target?.kind === "player") {
+        player(state, target.seat).life -= effect.amount;
+        log(state, `${player(state, target.seat).name} is dealt ${effect.amount} damage.`);
+      } else if (target?.kind === "card") {
+        const found = findCard(state, target.cardId);
+        if (found && found.zone === "battlefield") {
+          found.card.damage += effect.amount;
+          log(state, `${found.card.name} is dealt ${effect.amount} damage.`);
+        }
+      }
+    }
+    if (effect.kind === "destroyCreature" || effect.kind === "exileCreature") {
+      const target = targets.find((t) => t.kind === "card");
+      if (target?.kind === "card") {
+        const found = findCard(state, target.cardId);
+        moveCardInternal(state, target.cardId, effect.kind === "exileCreature" ? "exile" : "graveyard");
+        if (found) log(state, `${found.card.name} is ${effect.kind === "exileCreature" ? "exiled" : "destroyed"}.`);
+      }
+    }
+    if (effect.kind === "counterSpell") {
+      const target = targets.find((t) => t.kind === "spell");
+      if (target?.kind === "spell") {
+        const idx = state.stack.findIndex((item) => item.id === target.stackId);
+        if (idx >= 0) {
+          const [item] = state.stack.splice(idx, 1);
+          player(state, item.controller).graveyard.push(item.card);
+          log(state, `${item.card.name} is countered.`);
+        }
+      }
+    }
+    if (effect.kind === "scry") beginScry(state, seat, effect.count);
+    if (effect.kind === "searchBasic") {
+      state.pendingSearch = {
+        seat,
+        toBattlefield: effect.toBattlefield,
+        toHand: effect.toHand,
+        tapped: effect.tapped,
+      };
+      log(state, `${me.name} searches their library for a basic land.`);
+    }
+  }
+}
+
+function applyEtb(state: GameState, card: CardInst, seat: Seat): void {
+  applyEffects(state, seat, parseOracle(defOf(state, card.name)).etb, []);
+}
+
+function legalTargets(state: GameState, seat: Seat, need: ReturnType<typeof parseOracle>["needsTarget"], targets: SpellTarget[]): string | null {
+  if (!need) return targets.length ? "This spell does not use targets." : null;
+  if (targets.length !== 1) return "Choose one target.";
+  const target = targets[0];
+  if (need === "player") return target.kind === "player" && state.players[target.seat] && !state.players[target.seat].lost ? null : "Choose a living player.";
+  if (need === "spell") {
+    if (target.kind !== "spell") return "Choose a spell on the stack.";
+    return state.stack.some((item) => item.id === target.stackId) ? null : "That spell is not on the stack.";
+  }
+  if (need === "creature") {
+    if (target.kind !== "card") return "Choose a creature.";
+    const found = findCard(state, target.cardId);
+    if (!found || found.zone !== "battlefield" || !isCreature(defOf(state, found.card.name))) return "Choose a creature on the battlefield.";
+    return null;
+  }
+  if (target.kind === "player") return state.players[target.seat] && !state.players[target.seat].lost ? null : "Choose a living player.";
+  if (target.kind === "card") {
+    const found = findCard(state, target.cardId);
+    if (!found || found.zone !== "battlefield") return "Choose a permanent or player.";
+    return null;
+  }
+  return "Choose a target.";
 }
 
 function shuffle<T>(list: T[]): T[] {
@@ -346,6 +486,8 @@ function moveCardInternal(state: GameState, cardId: string, to: ZoneName, toSeat
     card.summoningSick = isCreature(defOf(state, card.name));
     dest.battlefield.push(card);
     applyEntersWithCounters(state, card);
+    applyEnterReplacement(state, card, destSeat);
+    applyEtb(state, card, destSeat);
   } else {
     card.summoningSick = false;
     dest[to].push(card);
@@ -563,16 +705,25 @@ function advanceAfterPasses(state: GameState): void {
 function resolveSpell(state: GameState, item: StackItem): void {
   const def = defOf(state, item.card.name);
   const controller = player(state, item.controller);
+  const parsed = parseOracle(def);
   if (isPermanent(def) && !isLand(def)) {
     item.card.summoningSick = isCreature(def);
     item.card.tapped = false;
     item.card.counters = {};
     controller.battlefield.push(item.card);
     applyEntersWithCounters(state, item.card);
-    log(state, `${item.card.name} resolves and enters the battlefield. Apply any unique rules text by hand.`);
+    applyEnterReplacement(state, item.card, item.controller);
+    applyEtb(state, item.card, item.controller);
+    const leftover = parsed.etb.length || parsed.enterTapped ? "" : " Apply any unique rules text by hand.";
+    log(state, `${item.card.name} resolves and enters the battlefield.${leftover}`);
   } else {
     controller.graveyard.push(item.card);
-    log(state, `${item.card.name} resolves and goes to the graveyard. Apply its oracle text by hand.`);
+    if (parsed.spell.length) {
+      applyEffects(state, item.controller, parsed.spell, item.targets ?? []);
+      log(state, `${item.card.name} resolves.`);
+    } else {
+      log(state, `${item.card.name} resolves and goes to the graveyard. Apply its oracle text by hand.`);
+    }
   }
 }
 
@@ -615,6 +766,9 @@ export function createLobby(maxPlayers: 2 | 3 | 4, hostName: string, hostToken: 
     mulliganStage: "declare",
     pendingCommander: null,
     pendingLegend: null,
+    pendingEnter: null,
+    pendingScry: null,
+    pendingSearch: null,
     drawn: false,
     defs: {},
   };
@@ -800,6 +954,99 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
   }
   if (state.pendingCommander && action.type !== "scoopCommander" && action.type !== "concede") {
     return { ok: false, reason: `${player(state, state.pendingCommander.seat).name} must choose whether the commander goes to the command zone.` };
+  }
+  if (state.pendingEnter && action.type !== "chooseEnter" && action.type !== "concede") {
+    return { ok: false, reason: `${player(state, state.pendingEnter.seat).name} must finish the as-enters choice.` };
+  }
+  if (state.pendingScry && action.type !== "chooseScry" && action.type !== "concede") {
+    return { ok: false, reason: `${player(state, state.pendingScry.seat).name} must finish scrying.` };
+  }
+  if (state.pendingSearch && action.type !== "chooseSearch" && action.type !== "concede") {
+    return { ok: false, reason: `${player(state, state.pendingSearch.seat).name} must finish searching their library.` };
+  }
+
+  if (action.type === "chooseEnter") {
+    if (!state.pendingEnter || state.pendingEnter.seat !== seat) return { ok: false, reason: "No as-enters choice is waiting on you." };
+    const found = findCard(state, state.pendingEnter.cardId);
+    if (!found || found.zone !== "battlefield") {
+      state.pendingEnter = null;
+      return { ok: false, reason: "That permanent is no longer on the battlefield." };
+    }
+    if (state.pendingEnter.kind === "payLife") {
+      if (action.payOrReveal) {
+        const cost = state.pendingEnter.life ?? 2;
+        if (me.life <= cost) return { ok: false, reason: `You need more than ${cost} life to pay ${cost} life.` };
+        me.life -= cost;
+        found.card.tapped = false;
+        log(state, `${me.name} pays ${cost} life. ${found.card.name} enters untapped.`);
+      } else {
+        found.card.tapped = true;
+        log(state, `${found.card.name} enters tapped.`);
+      }
+    } else {
+      if (action.payOrReveal) {
+        const reveal = action.revealId ? me.hand.find((card) => card.id === action.revealId) : me.hand.find((card) => handMatchesReveal({ ...me, hand: [card] }, state.pendingEnter!.types ?? [], state.defs));
+        if (!reveal || !handMatchesReveal({ ...me, hand: [reveal] }, state.pendingEnter.types ?? [], state.defs)) {
+          return { ok: false, reason: "Reveal a matching card from your hand, or let the land enter tapped." };
+        }
+        found.card.tapped = false;
+        log(state, `${me.name} reveals ${reveal.name}. ${found.card.name} enters untapped.`);
+      } else {
+        found.card.tapped = true;
+        log(state, `${found.card.name} enters tapped.`);
+      }
+    }
+    state.pendingEnter = null;
+    checkStateBased(state);
+    return { ok: true, state };
+  }
+
+  if (action.type === "chooseScry") {
+    if (!state.pendingScry || state.pendingScry.seat !== seat) return { ok: false, reason: "No scry is waiting on you." };
+    const allowed = new Set(state.pendingScry.cardIds);
+    if (action.bottomIds.some((id) => !allowed.has(id))) return { ok: false, reason: "Choose only among the scried cards." };
+    const bottom = new Set(action.bottomIds);
+    const kept = me.library.filter((card) => allowed.has(card.id) && !bottom.has(card.id));
+    const sent = me.library.filter((card) => bottom.has(card.id));
+    me.library = [...kept, ...me.library.filter((card) => !allowed.has(card.id)), ...sent];
+    log(state, `${me.name} finishes scrying.`);
+    state.pendingScry = null;
+    return { ok: true, state };
+  }
+
+  if (action.type === "chooseSearch") {
+    if (!state.pendingSearch || state.pendingSearch.seat !== seat) return { ok: false, reason: "No library search is waiting on you." };
+    const need = state.pendingSearch.toBattlefield + state.pendingSearch.toHand;
+    if (action.cardIds.length > need) return { ok: false, reason: `Choose up to ${need} basic land(s).` };
+    const chosen = [];
+    for (const id of action.cardIds) {
+      const idx = me.library.findIndex((card) => card.id === id);
+      if (idx < 0) return { ok: false, reason: "Those cards are not in your library." };
+      const card = me.library[idx];
+      if (!isBasicLand(defOf(state, card.name))) return { ok: false, reason: `${card.name} is not a basic land.` };
+      chosen.push(card);
+    }
+    for (const card of chosen) {
+      me.library = me.library.filter((item) => item.id !== card.id);
+    }
+    chosen.forEach((card, index) => {
+      if (index < state.pendingSearch!.toBattlefield) {
+        card.tapped = false;
+        card.controller = seat;
+        me.battlefield.push(card);
+        applyEntersWithCounters(state, card);
+        applyEnterReplacement(state, card, seat);
+        if (state.pendingSearch!.tapped) card.tapped = true;
+        applyEtb(state, card, seat);
+        log(state, `${me.name} puts ${card.name} onto the battlefield${card.tapped ? " tapped" : ""}.`);
+      } else {
+        me.hand.push(card);
+        log(state, `${me.name} puts ${card.name} into their hand.`);
+      }
+    });
+    me.library = shuffle(me.library);
+    state.pendingSearch = null;
+    return { ok: true, state };
   }
 
   if (action.type === "chooseLegend") {
@@ -1081,7 +1328,12 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
     if (!isLand(def)) return { ok: false, reason: `${me.hand[idx].name} is not a land.` };
     const card = me.hand.splice(idx, 1)[0];
     card.summoningSick = false;
+    card.tapped = false;
+    card.counters = {};
     me.battlefield.push(card);
+    applyEntersWithCounters(state, card);
+    applyEnterReplacement(state, card, seat);
+    applyEtb(state, card, seat);
     me.landsPlayed += 1;
     log(state, `${me.name} plays ${card.name}.`);
     givePriority(state, seat);
@@ -1144,6 +1396,9 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
     if (!canPay(me.mana, cost, action.x ?? 0)) {
       return { ok: false, reason: `Not enough mana to cast ${card.name}. Cost ${cost || "0"} plus commander tax. Tap lands or add mana first.` };
     }
+    const parsed = parseOracle(def);
+    const targetError = legalTargets(state, seat, parsed.needsTarget, action.targets ?? []);
+    if (targetError) return { ok: false, reason: targetError };
     me.mana = payMana(me.mana, cost, action.x ?? 0)!;
     zone.splice(idx, 1);
     if (action.from === "command" && card.commanderKey) {
@@ -1156,6 +1411,7 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       controller: seat,
       from: action.from,
       taxPaid: tax,
+      targets: action.targets ?? [],
     });
     log(
       state,

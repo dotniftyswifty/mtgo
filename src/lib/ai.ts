@@ -1,5 +1,6 @@
 import { canBlockAttacker, canPay, hasKeyword, isCreature, isInstant, isLand, manaAbilities } from "./mana";
-import type { Action, CardDef, CardInst, Color, GameState, PlayerState, Seat } from "./types";
+import { parseOracle } from "./oracle";
+import type { Action, CardDef, CardInst, Color, GameState, PlayerState, Seat, SpellTarget } from "./types";
 
 function defOf(state: GameState, name: string): CardDef | null {
   return state.defs[name] ?? state.defs[name.split(" // ")[0]] ?? null;
@@ -62,6 +63,21 @@ function affordableSpell(state: GameState, me: PlayerState, from: "hand" | "comm
   return null;
 }
 
+function targetsFor(state: GameState, me: PlayerState, card: CardInst): SpellTarget[] {
+  const need = parseOracle(defOf(state, card.name)).needsTarget;
+  if (!need) return [];
+  if (need === "player" || need === "any") {
+    const foe = livingOpponents(state, me.seat).sort((a, b) => a.life - b.life)[0];
+    return foe ? [{ kind: "player", seat: foe.seat }] : [];
+  }
+  if (need === "creature") {
+    const creature = livingOpponents(state, me.seat).flatMap((p) => p.battlefield).find((perm) => isCreature(defOf(state, perm.name)));
+    return creature ? [{ kind: "card", cardId: creature.id }] : [];
+  }
+  const spell = [...state.stack].reverse().find((item) => item.controller !== me.seat);
+  return spell ? [{ kind: "spell", stackId: spell.id }] : [];
+}
+
 export function nextAiAction(state: GameState, seat: Seat): Action | null {
   const me = state.players[seat];
   if (!me?.ai || me.lost) return null;
@@ -83,6 +99,27 @@ export function nextAiAction(state: GameState, seat: Seat): Action | null {
   }
   if (state.pendingLegend?.seat === seat) {
     return { type: "chooseLegend", keepId: state.pendingLegend.cardIds[0] };
+  }
+  if (state.pendingEnter?.seat === seat) {
+    if (state.pendingEnter.kind === "payLife" && me.life > (state.pendingEnter.life ?? 2) + 10) {
+      return { type: "chooseEnter", payOrReveal: true };
+    }
+    if (state.pendingEnter.kind === "reveal") {
+      const reveal = me.hand.find((card) => {
+        const def = defOf(state, card.name);
+        return (state.pendingEnter?.types ?? []).some((type) => new RegExp(`\\b${type}\\b`, "i").test(`${card.name} ${def?.type_line ?? ""}`));
+      });
+      if (reveal) return { type: "chooseEnter", payOrReveal: true, revealId: reveal.id };
+    }
+    return { type: "chooseEnter", payOrReveal: false };
+  }
+  if (state.pendingScry?.seat === seat) {
+    return { type: "chooseScry", bottomIds: [] };
+  }
+  if (state.pendingSearch?.seat === seat) {
+    const basics = me.library.filter((card) => /\bBasic\b/.test(defOf(state, card.name)?.type_line ?? "") && /\bLand\b/.test(defOf(state, card.name)?.type_line ?? ""));
+    const need = state.pendingSearch.toBattlefield + state.pendingSearch.toHand;
+    return { type: "chooseSearch", cardIds: basics.slice(0, need).map((card) => card.id) };
   }
 
   if (state.phase === "blockers" && state.blockersNeeded.includes(seat) && !state.blockersDone.includes(seat)) {
@@ -126,7 +163,14 @@ export function nextAiAction(state: GameState, seat: Seat): Action | null {
       if (land) return { type: "playLand", cardId: land.id };
     }
     const spell = affordableSpell(state, me, "hand") ?? affordableSpell(state, me, "command");
-    if (spell) return { type: "cast", cardId: spell.id, from: me.command.some((card) => card.id === spell.id) ? "command" : "hand" };
+    if (spell) {
+      const targets = targetsFor(state, me, spell);
+      if (parseOracle(defOf(state, spell.name)).needsTarget && !targets?.length) {
+        // No legal target, skip this spell.
+      } else {
+        return { type: "cast", cardId: spell.id, from: me.command.some((card) => card.id === spell.id) ? "command" : "hand", targets };
+      }
+    }
     const source = manaSources(state, me)[0];
     const wantsMana =
       me.hand.some((card) => !isLand(defOf(state, card.name))) || me.command.length > 0;
@@ -136,7 +180,10 @@ export function nextAiAction(state: GameState, seat: Seat): Action | null {
   } else if (state.stack.length && state.priority === seat) {
     const instant = affordableSpell(state, me, "hand");
     if (instant && (isInstant(defOf(state, instant.name)) || hasKeyword(defOf(state, instant.name), "Flash"))) {
-      return { type: "cast", cardId: instant.id, from: "hand" };
+      const targets = targetsFor(state, me, instant);
+      if (!parseOracle(defOf(state, instant.name)).needsTarget || targets?.length) {
+        return { type: "cast", cardId: instant.id, from: "hand", targets };
+      }
     }
   }
 
