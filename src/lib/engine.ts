@@ -514,6 +514,7 @@ export function blankPlayer(seat: Seat, name: string, token: string): PlayerStat
     name,
     token,
     connected: true,
+    ai: false,
     life: 40,
     poison: 0,
     commanderDamage: {},
@@ -539,13 +540,15 @@ export function blankPlayer(seat: Seat, name: string, token: string): PlayerStat
   };
 }
 
-export function addPlayer(state: GameState, name: string, token: string): ActionResult {
+export function addPlayer(state: GameState, name: string, token: string, ai = false): ActionResult {
   if (state.status !== "lobby") return { ok: false, reason: "This game has already started." };
   if (state.players.length >= state.maxPlayers) return { ok: false, reason: "This room is full." };
   const next = clone(state);
   const seat = next.players.length;
-  next.players.push(blankPlayer(seat, name, token));
-  log(next, `${name} joined as player ${seat + 1}.`);
+  const joined = blankPlayer(seat, name, token);
+  joined.ai = ai;
+  next.players.push(joined);
+  log(next, `${name} joined as player ${seat + 1}${ai ? " (AI)" : ""}.`);
   return { ok: true, state: next };
 }
 
@@ -797,9 +800,12 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       return { ok: true, state };
     }
     if (action.type === "draw") {
+      const wait = requirePriority(state, seat);
+      if (wait) return { ok: false, reason: wait };
       const err = drawCards(state, seat, action.count ?? 1);
       if (err) return { ok: true, state };
-      log(state, `${me.name} draws ${action.count ?? 1}.`);
+      log(state, `${me.name} draws ${action.count ?? 1} from their library.`);
+      givePriority(state, seat);
       return { ok: true, state };
     }
     if (action.type === "shuffle") {

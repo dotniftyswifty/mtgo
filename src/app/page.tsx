@@ -11,14 +11,14 @@ export default function HomePage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function createRoom() {
+  async function createRoom(vsAi = false) {
     setBusy(true);
     setError("");
     try {
       const res = await fetch("/api/rooms", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: name || "Player 1", maxPlayers }),
+        body: JSON.stringify({ name: name || "Player 1", maxPlayers: vsAi ? 3 : maxPlayers, vsAi }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not create room.");
@@ -85,8 +85,11 @@ export default function HomePage() {
             ))}
           </div>
         </fieldset>
-        <button className="primary" disabled={busy} onClick={createRoom}>
+        <button className="primary" disabled={busy} onClick={() => createRoom(false)}>
           Create room
+        </button>
+        <button disabled={busy} onClick={() => createRoom(true)}>
+          Play vs 2 AI
         </button>
         <div className="join">
           <input

@@ -70,6 +70,7 @@ export type PlayerState = {
   name: string;
   token: string;
   connected: boolean;
+  ai: boolean;
   life: number;
   poison: number;
   commanderDamage: Record<string, number>;

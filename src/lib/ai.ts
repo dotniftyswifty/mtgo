@@ -1,0 +1,156 @@
+import { canPay, hasKeyword, isCreature, isInstant, isLand, manaAbilities } from "./mana";
+import type { Action, CardDef, CardInst, Color, GameState, PlayerState, Seat } from "./types";
+
+function defOf(state: GameState, name: string): CardDef | null {
+  return state.defs[name] ?? state.defs[name.split(" // ")[0]] ?? null;
+}
+
+function livingOpponents(state: GameState, seat: Seat): PlayerState[] {
+  return state.players.filter((p) => p.seat !== seat && !p.lost);
+}
+
+function commanderIdentity(state: GameState, seat: Seat): string[] {
+  const ids = new Set<string>();
+  for (const key of state.players[seat]?.commanderKeys ?? []) {
+    const name = key.split(":")[1] ?? key;
+    for (const color of defOf(state, name)?.color_identity ?? []) ids.add(color);
+  }
+  return [...ids];
+}
+
+function canAttack(state: GameState, card: CardInst): boolean {
+  const def = defOf(state, card.name);
+  if (!isCreature(def) || card.tapped) return false;
+  if (hasKeyword(def, "Defender")) return false;
+  if (card.summoningSick && !hasKeyword(def, "Haste")) return false;
+  return true;
+}
+
+function manaSources(state: GameState, me: PlayerState): CardInst[] {
+  const identity = commanderIdentity(state, me.seat);
+  return me.battlefield.filter((card) => {
+    if (card.tapped) return false;
+    const def = defOf(state, card.name);
+    if (isCreature(def) && card.summoningSick && !hasKeyword(def, "Haste")) return false;
+    return manaAbilities(def, identity).length > 0;
+  });
+}
+
+function chooseColor(card: CardInst, state: GameState, me: PlayerState): Color | undefined {
+  const ability = manaAbilities(defOf(state, card.name), commanderIdentity(state, me.seat))[0];
+  return ability?.choose?.[0];
+}
+
+function affordableSpell(state: GameState, me: PlayerState, from: "hand" | "command"): CardInst | null {
+  const zone = from === "command" ? me.command : me.hand;
+  for (const card of zone) {
+    const def = defOf(state, card.name);
+    if (!def || isLand(def)) continue;
+    const instantSpeed = isInstant(def) || hasKeyword(def, "Flash");
+    const sorceryWindow =
+      state.active === me.seat &&
+      (state.phase === "main1" || state.phase === "main2") &&
+      state.stack.length === 0;
+    if (!instantSpeed && !sorceryWindow) continue;
+    let cost = def.mana_cost || def.card_faces?.[0]?.mana_cost || "";
+    if (from === "command" && card.commanderKey) {
+      const tax = 2 * (me.commanderCasts[card.commanderKey] ?? 0);
+      if (tax) cost = `{${tax}}${cost}`;
+    }
+    if (canPay(me.mana, cost, 0)) return card;
+  }
+  return null;
+}
+
+export function nextAiAction(state: GameState, seat: Seat): Action | null {
+  const me = state.players[seat];
+  if (!me?.ai || me.lost) return null;
+
+  if (state.status === "mulligan") {
+    if (state.mulliganStage === "bottom" && me.needsBottom > 0) {
+      return { type: "bottomCards", cardIds: me.hand.slice(0, me.needsBottom).map((card) => card.id) };
+    }
+    if (state.mulliganStage === "declare" && !me.keptHand && !me.mulliganDeclared) {
+      return { type: "keepHand" };
+    }
+    return null;
+  }
+
+  if (state.status !== "playing") return null;
+
+  if (state.pendingCommander?.seat === seat) {
+    return { type: "scoopCommander", cardId: state.pendingCommander.cardId, toCommand: true };
+  }
+  if (state.pendingLegend?.seat === seat) {
+    return { type: "chooseLegend", keepId: state.pendingLegend.cardIds[0] };
+  }
+
+  if (state.phase === "blockers" && state.blockersNeeded.includes(seat) && !state.blockersDone.includes(seat)) {
+    const waiting = state.blockersNeeded.find((s) => !state.blockersDone.includes(s));
+    if (waiting === seat) return { type: "declareBlockers", blocks: [] };
+    return null;
+  }
+
+  if (state.priority !== seat) return null;
+
+  if (state.phase === "attackers" && state.active === seat && !state.attackersDeclared) {
+    const defenders = livingOpponents(state, seat);
+    const target = [...defenders].sort((a, b) => a.life - b.life)[0];
+    const attacks = target
+      ? me.battlefield.filter((card) => canAttack(state, card)).map((card) => ({ cardId: card.id, defender: target.seat }))
+      : [];
+    return { type: "declareAttackers", attacks };
+  }
+
+  const main = state.phase === "main1" || state.phase === "main2";
+  if (main && state.active === seat && state.stack.length === 0) {
+    if (me.landsPlayed < 1 + me.extraLandDrops) {
+      const land = me.hand.find((card) => isLand(defOf(state, card.name)));
+      if (land) return { type: "playLand", cardId: land.id };
+    }
+    const spell = affordableSpell(state, me, "hand") ?? affordableSpell(state, me, "command");
+    if (spell) return { type: "cast", cardId: spell.id, from: me.command.some((card) => card.id === spell.id) ? "command" : "hand" };
+    const source = manaSources(state, me)[0];
+    const wantsMana =
+      me.hand.some((card) => !isLand(defOf(state, card.name))) || me.command.length > 0;
+    if (source && wantsMana) {
+      return { type: "tapForMana", cardId: source.id, color: chooseColor(source, state, me) };
+    }
+  } else if (state.stack.length && state.priority === seat) {
+    const instant = affordableSpell(state, me, "hand");
+    if (instant && (isInstant(defOf(state, instant.name)) || hasKeyword(defOf(state, instant.name), "Flash"))) {
+      return { type: "cast", cardId: instant.id, from: "hand" };
+    }
+  }
+
+  return { type: "pass" };
+}
+
+export function advanceAi(state: GameState): GameState {
+  let next = state;
+  for (let step = 0; step < 60; step++) {
+    let acted = false;
+    for (const player of next.players) {
+      if (!player.ai || player.lost) continue;
+      const action = nextAiAction(next, player.seat);
+      if (!action) continue;
+      const { applyAction } = require("./engine") as typeof import("./engine");
+      const result = applyAction(next, player.seat, action);
+      if (result.ok) {
+        next = result.state;
+        acted = true;
+        break;
+      }
+      if (action.type !== "pass" && next.priority === player.seat) {
+        const passed = applyAction(next, player.seat, { type: "pass" });
+        if (passed.ok) {
+          next = passed.state;
+          acted = true;
+          break;
+        }
+      }
+    }
+    if (!acted) break;
+  }
+  return next;
+}
