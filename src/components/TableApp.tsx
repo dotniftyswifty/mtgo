@@ -1,8 +1,84 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Action, CardDef, Color, PublicCard, PublicPlayer, PublicState, Seat } from "@/lib/types";
+import type { Action, CardDef, Color, Phase, PublicCard, PublicPlayer, PublicState, Seat } from "@/lib/types";
 import { PHASE_LABEL } from "@/lib/types";
+
+const TURN_STEPS: Array<{ id: string; label: string; phases: Phase[] }> = [
+  { id: "untap", label: "Untap", phases: ["untap"] },
+  { id: "upkeep", label: "Upkeep", phases: ["upkeep"] },
+  { id: "draw", label: "Draw", phases: ["draw"] },
+  { id: "main1", label: "Main 1", phases: ["main1"] },
+  { id: "combat", label: "Combat", phases: ["beginCombat", "attackers", "blockers", "firstStrike", "damage", "endCombat"] },
+  { id: "main2", label: "Main 2", phases: ["main2"] },
+  { id: "end", label: "End", phases: ["end", "cleanup"] },
+];
+
+function isLandCard(card: PublicCard): boolean {
+  return !!card.def?.type_line.includes("Land");
+}
+
+function isInstantSpeed(card: PublicCard): boolean {
+  const text = `${card.def?.type_line ?? ""} ${card.def?.oracle_text ?? ""} ${(card.def?.keywords ?? []).join(" ")}`;
+  return /\bInstant\b/.test(card.def?.type_line ?? "") || /\bFlash\b/.test(text);
+}
+
+function sorceryWindow(state: PublicState, you: Seat): boolean {
+  return state.active === you && (state.phase === "main1" || state.phase === "main2") && state.stack.length === 0;
+}
+
+function landPlayReason(state: PublicState, you: Seat, me: PublicPlayer): string | null {
+  if (state.priority !== you) return `Waiting for ${state.players[state.priority]?.name ?? "another player"}.`;
+  if (state.active !== you) return "You can play a land only on your turn.";
+  if (state.phase !== "main1" && state.phase !== "main2") return "You can play a land only during a main phase.";
+  if (state.stack.length) return "You can play a land only while the stack is empty.";
+  if (me.landsPlayed >= 1 + me.extraLandDrops) return "You already played a land this turn.";
+  return null;
+}
+
+function castReason(state: PublicState, you: Seat, card: PublicCard): string | null {
+  if (state.priority !== you) return `Waiting for ${state.players[state.priority]?.name ?? "another player"}.`;
+  if (isLandCard(card)) return "Play lands with Play land, not Cast.";
+  if (!isInstantSpeed(card) && !sorceryWindow(state, you)) {
+    return `${card.name} can be cast only on your turn in a main phase while the stack is empty.`;
+  }
+  return null;
+}
+
+function drawReason(state: PublicState, you: Seat): string | null {
+  if (state.status !== "playing") return "The game has not started.";
+  if (state.priority !== you) return `Waiting for ${state.players[state.priority]?.name ?? "another player"}.`;
+  return "The draw step already draws from this library. Use Draw from library only when a card says to draw.";
+}
+
+function phaseHelp(state: PublicState, you: Seat): string {
+  const active = state.players[state.active]?.name ?? "the active player";
+  const yours = state.active === you;
+  if (state.phase === "upkeep") {
+    return yours
+      ? "Untap already happened: your permanents untapped automatically. This is upkeep. Pass when you are done."
+      : `${active}'s upkeep. Untap already happened automatically. Pass if you have nothing to do.`;
+  }
+  if (state.phase === "draw") {
+    return yours
+      ? "Draw step. You already drew a card from your library. Pass to go to Main 1."
+      : `${active} already drew a card from their library. Pass if you have nothing to do.`;
+  }
+  if (state.phase === "main1" || state.phase === "main2") {
+    return yours
+      ? "Main phase. Play a land or cast a spell from your hand, then Pass."
+      : `${active}'s main phase. You can cast instants, then Pass.`;
+  }
+  if (state.phase === "attackers") {
+    return yours
+      ? "Declare attackers first. Choose who to attack, or leave every creature on Do not attack, then click Confirm attackers. After that, Pass."
+      : `${active} is declaring attackers.`;
+  }
+  if (state.phase === "blockers") {
+    return "Declare blockers if you were attacked, then Pass.";
+  }
+  return `${PHASE_LABEL[state.phase]}. When every player passes, the game moves to the next step.`;
+}
 
 type Prefab = { id: string; name: string; set: string; commanders: Array<{ name: string; image?: string | null }> };
 
@@ -203,7 +279,7 @@ export function TableApp({ code }: { code: string }) {
                 <h3>Seat {seat + 1}</h3>
                 {p ? (
                   <>
-                    <p>{p.name}{p.seat === state.hostSeat ? " · host" : ""}</p>
+                    <p>{p.name}{p.seat === state.hostSeat ? " · host" : ""}{p.ai ? " · AI" : ""}</p>
                     <p>{p.deckSubmitted ? p.deckName : "Choosing a deck"}</p>
                   </>
                 ) : (
@@ -325,20 +401,44 @@ export function TableApp({ code }: { code: string }) {
 
   const myTurn = state.active === you;
   const hasPriority = state.priority === you;
+  const activeName = state.players[state.active]?.name ?? "Unknown";
+  const priorityName = state.players[state.priority]?.name ?? "Unknown";
 
   return (
     <main className={`table seats-${state.players.length}`}>
       <header className="topbar">
         <div>
           <strong>Room {code}</strong>
-          <span>Turn {state.turn} · {state.players[state.active]?.name} · {PHASE_LABEL[state.phase]}</span>
-          <span>Priority: {state.players[state.priority]?.name}</span>
+          <span>Turn {state.turn}</span>
         </div>
         <div className="row">
-          <button onClick={() => act({ type: "pass" })} disabled={!hasPriority}>Pass priority</button>
+          <button className="primary" onClick={() => act({ type: "pass" })} disabled={!hasPriority}>
+            {hasPriority ? "Pass" : `Waiting for ${priorityName}`}
+          </button>
           <button onClick={() => act({ type: "concede" })}>Concede</button>
         </div>
       </header>
+      <section className={`turn-banner ${myTurn ? "yours" : ""}`}>
+        <p className="eyebrow">{myTurn ? "Your turn" : "Opponent's turn"}</p>
+        <h2>{activeName} is the active player</h2>
+        <p>
+          {hasPriority
+            ? "You have priority. Take an action, or Pass."
+            : `Waiting for ${priorityName} to act or Pass.`}
+        </p>
+        <p className="hint">{phaseHelp(state, you!)}</p>
+        <p className="pass-help">How to pass: click Pass. When every player has passed and the stack is empty, the game moves to the next step. After End, the next player’s turn starts.</p>
+        <ol className="phase-track">
+          {TURN_STEPS.map((step) => (
+            <li key={step.id} className={step.phases.includes(state.phase) ? "on" : ""}>
+              {step.label}
+            </li>
+          ))}
+        </ol>
+        <p className="phase-notes">
+          Untap: permanents untap automatically. Upkeep: first chance to act. Draw: the active player draws from their library automatically.
+        </p>
+      </section>
       {error ? <div className="banner error">{error}</div> : null}
       {state.pendingCommander && state.pendingCommander.seat === you ? (
         <div className="banner">
@@ -390,7 +490,9 @@ export function TableApp({ code }: { code: string }) {
           <h3>Manual table tools</h3>
           <p>Use these when a card’s oracle text is not automated.</p>
           <div className="row wrap">
-            <button onClick={() => act({ type: "draw" })}>Draw</button>
+            <button onClick={() => act({ type: "draw" })} disabled={state.priority !== you} title="Use only when a card says to draw">
+              Draw from library (card text)
+            </button>
             <button onClick={() => act({ type: "shuffle" })}>Shuffle</button>
             <button onClick={() => act({ type: "adjustLife", seat: you!, delta: 1 })}>+1 life</button>
             <button onClick={() => act({ type: "adjustLife", seat: you!, delta: -1 })}>-1 life</button>
@@ -412,31 +514,45 @@ export function TableApp({ code }: { code: string }) {
           onSelect={setSelected}
           onLife={(delta) => act({ type: "adjustLife", seat: me.seat, delta })}
           onCmd={(key, delta) => act({ type: "adjustCommanderDamage", seat: me.seat, commanderKey: key, delta })}
-          onTapMana={(card, color) => act({ type: "tapForMana", cardId: card.id, color })}
+          onTapMana={hasPriority ? (card, color) => act({ type: "tapForMana", cardId: card.id, color }) : undefined}
+          onDraw={() => act({ type: "draw" })}
         />
         <div className="hand">
-          {me.hand?.map((card) => (
-            <div key={card.id} className="hand-card">
-              <CardTile card={card} onClick={() => setSelected(card)} />
-              <div className="row">
-                {card.def?.type_line.includes("Land") ? (
-                  <button onClick={() => act({ type: "playLand", cardId: card.id })}>Play land</button>
-                ) : (
-                  <button onClick={() => act({ type: "cast", cardId: card.id, from: "hand" })}>Cast</button>
-                )}
+          {me.hand?.map((card) => {
+            const land = isLandCard(card);
+            const reason = land ? landPlayReason(state, you!, me) : castReason(state, you!, card);
+            return (
+              <div key={card.id} className="hand-card">
+                <CardTile card={card} onClick={() => setSelected(card)} />
+                <div className="row">
+                  {land ? (
+                    <button onClick={() => act({ type: "playLand", cardId: card.id })} disabled={!!reason} title={reason ?? "Play this land"}>
+                      Play land
+                    </button>
+                  ) : (
+                    <button onClick={() => act({ type: "cast", cardId: card.id, from: "hand" })} disabled={!!reason} title={reason ?? "Cast this spell"}>
+                      Cast
+                    </button>
+                  )}
+                </div>
+                {reason ? <small className="illegal">{reason}</small> : null}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         <div className="command-row">
-          {me.command.map((card) => (
-            <div key={card.id} className="hand-card">
-              <CardTile card={card} onClick={() => setSelected(card)} />
-              <button onClick={() => act({ type: "cast", cardId: card.id, from: "command" })}>
-                Cast commander {me.commanderCasts[card.commanderKey ?? ""] ? `(tax ${2 * me.commanderCasts[card.commanderKey ?? ""]})` : ""}
-              </button>
-            </div>
-          ))}
+          {me.command.map((card) => {
+            const reason = castReason(state, you!, card);
+            return (
+              <div key={card.id} className="hand-card">
+                <CardTile card={card} onClick={() => setSelected(card)} />
+                <button onClick={() => act({ type: "cast", cardId: card.id, from: "command" })} disabled={!!reason} title={reason ?? "Cast commander"}>
+                  Cast commander {me.commanderCasts[card.commanderKey ?? ""] ? `(tax ${2 * me.commanderCasts[card.commanderKey ?? ""]})` : ""}
+                </button>
+                {reason ? <small className="illegal">{reason}</small> : null}
+              </div>
+            );
+          })}
         </div>
         {state.phase === "attackers" && myTurn && !state.attackersDeclared ? (
           <div className="combat-box">
@@ -527,6 +643,7 @@ function PlayerBoard({
   onLife,
   onCmd,
   onTapMana,
+  onDraw,
 }: {
   player: PublicPlayer;
   state: PublicState;
@@ -536,18 +653,37 @@ function PlayerBoard({
   onLife: (delta: number) => void;
   onCmd: (key: string, delta: number) => void;
   onTapMana?: (card: PublicCard, color?: Color) => void;
+  onDraw?: () => void;
 }) {
   return (
-    <article className={`board ${player.lost ? "lost" : ""} ${self ? "self" : ""}`}>
+    <article className={`board ${player.lost ? "lost" : ""} ${self ? "self" : ""} ${state.active === player.seat ? "active-turn" : ""}`}>
       <header>
-        <h3>{player.name}{player.seat === you ? " (you)" : ""}</h3>
+        <h3>{player.name}{player.seat === you ? " (you)" : ""}{state.active === player.seat ? " · active turn" : ""}</h3>
         <div className="life">
           <button onClick={() => onLife(-1)}>-</button>
           <strong>{player.life}</strong>
           <button onClick={() => onLife(1)}>+</button>
         </div>
       </header>
-      <p>Hand {player.handCount} · Library {player.libraryCount} · Poison {player.poison} · GY {player.graveyard.length} · Exile {player.exile.length}</p>
+      <div className="deck-stack">
+        <div className="deck-stack-cards" aria-hidden="true">
+          <span /><span /><span />
+        </div>
+        <strong>Library</strong>
+        <span>{player.libraryCount} cards</span>
+        <small>{self ? "The draw step takes the top card of this stack automatically." : "This player draws from this library."}</small>
+        {self ? (
+          <button
+            onClick={() => onDraw?.()}
+            disabled={!onDraw || !!drawReason(state, you)}
+            title={drawReason(state, you) ?? "Draw a card from your library"}
+          >
+            Draw a card
+          </button>
+        ) : null}
+        {self ? <small>Draw step draws from this stack automatically.</small> : null}
+      </div>
+      <p>Hand {player.handCount} · Poison {player.poison} · GY {player.graveyard.length} · Exile {player.exile.length}</p>
       <p className="mana">
         Mana W{player.mana.W} U{player.mana.U} B{player.mana.B} R{player.mana.R} G{player.mana.G} C{player.mana.C}
       </p>

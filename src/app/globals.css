@@ -40,6 +40,23 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .table { padding: 0.8rem; display: grid; gap: 0.8rem; }
 .topbar { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
 .topbar span { margin-left: 0.8rem; color: var(--muted); }
+.turn-banner { background: rgba(12, 36, 28, 0.92); border: 1px solid #2f5a48; border-radius: 16px; padding: 1rem 1.1rem; }
+.turn-banner.yours { border-color: var(--gold); box-shadow: 0 0 0 1px rgba(215, 181, 109, 0.35); }
+.turn-banner h2 { margin: 0.15rem 0 0.4rem; }
+.turn-banner p { margin: 0.25rem 0; }
+.pass-help, .phase-notes { color: var(--muted); }
+.phase-track { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; padding: 0; margin: 0.8rem 0 0.4rem; }
+.phase-track li { border: 1px solid #3d6b56; border-radius: 999px; padding: 0.25rem 0.7rem; color: var(--muted); }
+.phase-track li.on { background: var(--gold); color: #1b1408; border-color: #b8924a; font-weight: 700; }
+.deck-stack { display: grid; gap: 0.35rem; width: 148px; margin: 0.5rem 0 0.8rem; }
+.deck-stack-cards { position: relative; height: 188px; margin-bottom: 0.4rem; }
+.deck-stack-cards span { position: absolute; inset: 0; border-radius: 10px; background: linear-gradient(160deg, #1b3d78, #0d1c3a); border: 2px solid #d7b56d; box-shadow: 0 2px 0 #08101f; }
+.deck-stack-cards span:nth-child(1) { transform: translate(0, 0); }
+.deck-stack-cards span:nth-child(2) { transform: translate(4px, 4px); }
+.deck-stack-cards span:nth-child(3) { transform: translate(8px, 8px); }
+.deck-stack small, .illegal { color: var(--muted); }
+.illegal { color: #e0b56a; }
+.board.active-turn { border-color: var(--gold); }
 .opponents { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .board header, .life { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; }
 .life strong { font-size: 1.8rem; }
@@ -61,4 +78,5 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 @media (max-width: 900px) {
   .center { grid-template-columns: 1fr; }
   .hero h1 { font-size: 2.2rem; }
+  .topbar { flex-direction: column; align-items: stretch; }
 }

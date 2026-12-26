@@ -11,6 +11,7 @@ export function publicState(state: GameState, seat: Seat | null, version = 0): P
       seat: p.seat,
       name: p.name,
       connected: p.connected,
+      ai: Boolean(p.ai),
       life: p.life,
       poison: p.poison,
       commanderDamage: p.commanderDamage,
