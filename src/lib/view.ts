@@ -51,8 +51,19 @@ export function publicState(state: GameState, seat: Seat | null, version = 0): P
     seat !== null && state.pendingSearch?.seat === seat
       ? state.players[seat].library
           .filter((card) => {
-            const def = state.defs[card.name] ?? state.defs[card.name.split(" // ")[0]];
-            return !!def && /\bBasic\b/.test(def.type_line) && /\bLand\b/.test(def.type_line);
+            const def = state.defs[card.name] ?? state.defs[card.name.split(" // ")[0]] ?? null;
+            const filter = state.pendingSearch!.filter ?? { basicLand: true };
+            const type = `${def?.type_line ?? ""}`;
+            if (filter.anyCard) return true;
+            if (filter.basicLand) {
+              if (!(/\bBasic\b/.test(type) && /\bLand\b/.test(type))) return false;
+              if (filter.basicTypes?.length) return filter.basicTypes.some((basic) => new RegExp(`\\b${basic}\\b`).test(type));
+              return true;
+            }
+            if (filter.landTypes?.length) return filter.landTypes.some((landType) => new RegExp(`\\b${landType}\\b`).test(type));
+            if (filter.gate && /\bGate\b/.test(type)) return true;
+            if (filter.land) return /\bLand\b/.test(type);
+            return false;
           })
           .map((card) => pubCard(card, state.defs))
       : null;

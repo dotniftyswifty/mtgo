@@ -524,27 +524,47 @@ export function TableApp({ code }: { code: string }) {
         </div>
       ) : null}
       {state.pendingSearch && state.pendingSearch.seat === you ? (
-        <div className="banner">
-          Search your library for up to {state.pendingSearch.toBattlefield + state.pendingSearch.toHand} basic land(s).
-          {(state.searchCards ?? []).map((card) => (
-            <label key={card.id} className="row">
-              <input
-                type="checkbox"
-                checked={searchPick.includes(card.id)}
-                onChange={() => setSearchPick((prev) => (prev.includes(card.id) ? prev.filter((id) => id !== card.id) : [...prev, card.id]))}
-              />
-              {card.name}
-            </label>
-          ))}
-          <button
-            className="primary"
-            onClick={() => {
-              act({ type: "chooseSearch", cardIds: searchPick });
-              setSearchPick([]);
-            }}
-          >
-            Confirm search
-          </button>
+        <div className="banner search-banner">
+          <strong>{state.pendingSearch.prompt}</strong>
+          <p>Choose up to {state.pendingSearch.max}. You may also fail to find.</p>
+          <div className="search-grid">
+            {(state.searchCards ?? []).map((card) => (
+              <div
+                key={card.id}
+                className={`search-card ${searchPick.includes(card.id) ? "on" : ""}`}
+                onClick={() =>
+                  setSearchPick((prev) => {
+                    if (prev.includes(card.id)) return prev.filter((id) => id !== card.id);
+                    if (prev.length >= state.pendingSearch!.max) return prev;
+                    return [...prev, card.id];
+                  })
+                }
+              >
+                <CardTile card={card} onClick={() => undefined} />
+                <span>{card.name}</span>
+              </div>
+            ))}
+          </div>
+          {(state.searchCards ?? []).length === 0 ? <p>No matching cards are left in your library.</p> : null}
+          <div className="row wrap">
+            <button
+              className="primary"
+              onClick={() => {
+                act({ type: "chooseSearch", cardIds: searchPick });
+                setSearchPick([]);
+              }}
+            >
+              Confirm search
+            </button>
+            <button
+              onClick={() => {
+                act({ type: "chooseSearch", cardIds: [] });
+                setSearchPick([]);
+              }}
+            >
+              Fail to find
+            </button>
+          </div>
         </div>
       ) : null}
       {state.status === "finished" ? (
@@ -660,6 +680,7 @@ export function TableApp({ code }: { code: string }) {
           onLife={(delta) => act({ type: "adjustLife", seat: me.seat, delta })}
           onCmd={(key, delta) => act({ type: "adjustCommanderDamage", seat: me.seat, commanderKey: key, delta })}
           onTapMana={hasPriority ? (card, color) => act({ type: "tapForMana", cardId: card.id, color }) : undefined}
+          onActivate={hasPriority ? (card, abilityId) => act({ type: "activate", cardId: card.id, abilityId }) : undefined}
           onDraw={isHost ? () => act({ type: "draw" }) : undefined}
         />
         <div className="hand">
@@ -686,6 +707,15 @@ export function TableApp({ code }: { code: string }) {
                   )}
                 </div>
                 {reason ? <small className="illegal">{reason}</small> : null}
+                {parseOracle(card.def).activated.filter((ability) => ability.fromHand).map((ability) => (
+                  <button
+                    key={ability.id}
+                    disabled={!hasPriority}
+                    onClick={() => act({ type: "activate", cardId: card.id, abilityId: ability.id })}
+                  >
+                    Cycle and search
+                  </button>
+                ))}
               </div>
             );
           })}
@@ -809,6 +839,7 @@ function PlayerBoard({
   onLife,
   onCmd,
   onTapMana,
+  onActivate,
   onDraw,
 }: {
   player: PublicPlayer;
@@ -820,6 +851,7 @@ function PlayerBoard({
   onLife: (delta: number) => void;
   onCmd: (key: string, delta: number) => void;
   onTapMana?: (card: PublicCard, color?: Color) => void;
+  onActivate?: (card: PublicCard, abilityId: string) => void;
   onDraw?: () => void;
 }) {
   return (
@@ -866,7 +898,7 @@ function PlayerBoard({
       </div>
       <div className="zones">
         <Zone title="Command" cards={player.command} onSelect={onSelect} />
-        <Zone title="Battlefield" cards={player.battlefield} onSelect={onSelect} onTapMana={self ? onTapMana : undefined} />
+        <Zone title="Battlefield" cards={player.battlefield} onSelect={onSelect} onTapMana={self ? onTapMana : undefined} onActivate={self ? onActivate : undefined} />
         <Zone title="Graveyard" cards={player.graveyard} onSelect={onSelect} />
         <Zone title="Exile" cards={player.exile} onSelect={onSelect} />
       </div>
@@ -880,11 +912,13 @@ function Zone({
   cards,
   onSelect,
   onTapMana,
+  onActivate,
 }: {
   title: string;
   cards: PublicCard[];
   onSelect: (card: PublicCard) => void;
   onTapMana?: (card: PublicCard, color?: Color) => void;
+  onActivate?: (card: PublicCard, abilityId: string) => void;
 }) {
   return (
     <div className="zone">
@@ -896,6 +930,18 @@ function Zone({
             {onTapMana && !card.tapped ? (
               <ManaTap card={card} onTapMana={onTapMana} />
             ) : null}
+            {onActivate
+              ? parseOracle(card.def).activated.filter((ability) => !ability.fromHand).map((ability) => (
+                  <button
+                    key={ability.id}
+                    disabled={ability.tap && card.tapped}
+                    title={ability.tap && card.tapped ? `${card.name} is already tapped.` : ability.label}
+                    onClick={() => onActivate(card, ability.id)}
+                  >
+                    Search library
+                  </button>
+                ))
+              : null}
           </div>
         ))}
       </div>

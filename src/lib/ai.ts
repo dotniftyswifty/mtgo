@@ -1,5 +1,5 @@
 import { canBlockAttacker, canPay, hasKeyword, isCreature, isInstant, isLand, manaAbilities } from "./mana";
-import { parseOracle } from "./oracle";
+import { cardMatchesSearch, parseOracle } from "./oracle";
 import type { Action, CardDef, CardInst, Color, GameState, PlayerState, Seat, SpellTarget } from "./types";
 
 function defOf(state: GameState, name: string): CardDef | null {
@@ -117,9 +117,8 @@ export function nextAiAction(state: GameState, seat: Seat): Action | null {
     return { type: "chooseScry", bottomIds: [] };
   }
   if (state.pendingSearch?.seat === seat) {
-    const basics = me.library.filter((card) => /\bBasic\b/.test(defOf(state, card.name)?.type_line ?? "") && /\bLand\b/.test(defOf(state, card.name)?.type_line ?? ""));
-    const need = state.pendingSearch.toBattlefield + state.pendingSearch.toHand;
-    return { type: "chooseSearch", cardIds: basics.slice(0, need).map((card) => card.id) };
+    const matches = me.library.filter((card) => cardMatchesSearch(defOf(state, card.name), state.pendingSearch!.filter));
+    return { type: "chooseSearch", cardIds: matches.slice(0, state.pendingSearch.max).map((card) => card.id) };
   }
 
   if (state.phase === "blockers" && state.blockersNeeded.includes(seat) && !state.blockersDone.includes(seat)) {
@@ -170,6 +169,14 @@ export function nextAiAction(state: GameState, seat: Seat): Action | null {
       } else {
         return { type: "cast", cardId: spell.id, from: me.command.some((card) => card.id === spell.id) ? "command" : "hand", targets };
       }
+    }
+    const fetch = me.battlefield.find((card) => {
+      if (card.tapped) return false;
+      return parseOracle(defOf(state, card.name)).activated.some((ability) => ability.sacrificeSelf && (!ability.manaCost || canPay(me.mana, ability.manaCost, 0)));
+    });
+    if (fetch) {
+      const ability = parseOracle(defOf(state, fetch.name)).activated.find((item) => item.sacrificeSelf)!;
+      return { type: "activate", cardId: fetch.id, abilityId: ability.id };
     }
     const source = manaSources(state, me)[0];
     const wantsMana =

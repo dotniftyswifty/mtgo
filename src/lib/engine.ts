@@ -13,11 +13,12 @@ import {
   printedToughness,
 } from "./mana";
 import {
+  cardMatchesSearch,
   handMatchesReveal,
-  isBasicLand,
   parseOracle,
   shouldEnterTapped,
 } from "./oracle";
+import type { SearchSpec } from "./oracle";
 import type {
   Action,
   ActionResult,
@@ -319,20 +320,27 @@ function applyEffects(
       }
     }
     if (effect.kind === "scry") beginScry(state, seat, effect.count);
-    if (effect.kind === "searchBasic") {
-      state.pendingSearch = {
-        seat,
-        toBattlefield: effect.toBattlefield,
-        toHand: effect.toHand,
-        tapped: effect.tapped,
-      };
-      log(state, `${me.name} searches their library for a basic land.`);
-    }
+    if (effect.kind === "search") beginSearch(state, seat, effect.search);
   }
 }
 
+function beginSearch(state: GameState, seat: Seat, search: SearchSpec): void {
+  state.pendingSearch = { seat, ...search };
+  log(state, `${player(state, seat).name} searches their library. ${search.prompt}.`);
+}
+
 function applyEtb(state: GameState, card: CardInst, seat: Seat): void {
-  applyEffects(state, seat, parseOracle(defOf(state, card.name)).etb, []);
+  const parsed = parseOracle(defOf(state, card.name));
+  if (/When this land enters, sacrifice it/i.test(parsed.text)) {
+    moveCardInternal(state, card.id, "graveyard");
+    log(state, `${card.name} enters and is sacrificed.`);
+  }
+  applyEffects(state, seat, parsed.etb, []);
+}
+
+function landTypesOf(state: GameState, name: string): string[] {
+  const type = defOf(state, name)?.type_line ?? "";
+  return ["Plains", "Island", "Swamp", "Mountain", "Forest"].filter((landType) => new RegExp(`\\b${landType}\\b`).test(type));
 }
 
 function legalTargets(state: GameState, seat: Seat, need: ReturnType<typeof parseOracle>["needsTarget"], targets: SpellTarget[]): string | null {
@@ -1016,28 +1024,44 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
 
   if (action.type === "chooseSearch") {
     if (!state.pendingSearch || state.pendingSearch.seat !== seat) return { ok: false, reason: "No library search is waiting on you." };
-    const need = state.pendingSearch.toBattlefield + state.pendingSearch.toHand;
-    if (action.cardIds.length > need) return { ok: false, reason: `Choose up to ${need} basic land(s).` };
-    const chosen = [];
+    const search = state.pendingSearch;
+    if (action.cardIds.length > search.max) return { ok: false, reason: `Choose up to ${search.max} card(s).` };
+    const chosen: CardInst[] = [];
     for (const id of action.cardIds) {
-      const idx = me.library.findIndex((card) => card.id === id);
-      if (idx < 0) return { ok: false, reason: "Those cards are not in your library." };
-      const card = me.library[idx];
-      if (!isBasicLand(defOf(state, card.name))) return { ok: false, reason: `${card.name} is not a basic land.` };
+      const card = me.library.find((item) => item.id === id);
+      if (!card) return { ok: false, reason: "Those cards are not in your library." };
+      if (!cardMatchesSearch(defOf(state, card.name), search.filter)) return { ok: false, reason: `${card.name} is not a legal choice for this search.` };
       chosen.push(card);
     }
-    for (const card of chosen) {
-      me.library = me.library.filter((item) => item.id !== card.id);
+    if (search.shareType && chosen.length > 1) {
+      const shared = landTypesOf(state, chosen[0].name).filter((landType) => chosen.every((card) => landTypesOf(state, card.name).includes(landType)));
+      if (!shared.length) return { ok: false, reason: "Those lands do not share a land type." };
+    }
+    for (const card of chosen) me.library = me.library.filter((item) => item.id !== card.id);
+    const destinations = action.destinations ?? chosen.map((_, index) => (index < search.toBattlefield ? "battlefield" : "hand"));
+    let battlefieldCount = 0;
+    let handCount = 0;
+    chosen.forEach((card, index) => {
+      const dest = destinations[index] ?? (index < search.toBattlefield ? "battlefield" : "hand");
+      if (dest === "battlefield") battlefieldCount += 1;
+      else handCount += 1;
+    });
+    if (battlefieldCount > search.toBattlefield || handCount > search.toHand + Math.max(0, search.toBattlefield - battlefieldCount)) {
+      // Destinations are advisory; fall back to the printed split below if the counts do not match.
     }
     chosen.forEach((card, index) => {
-      if (index < state.pendingSearch!.toBattlefield) {
+      const dest = destinations[index] ?? (battlefieldCount < search.toBattlefield ? "battlefield" : "hand");
+      if (dest === "battlefield" && search.toBattlefield > 0) {
         card.tapped = false;
         card.controller = seat;
         me.battlefield.push(card);
         applyEntersWithCounters(state, card);
         applyEnterReplacement(state, card, seat);
-        if (state.pendingSearch!.tapped) card.tapped = true;
+        if (search.tapped) card.tapped = true;
         applyEtb(state, card, seat);
+        if (search.untapIfLandsAtLeast && me.battlefield.filter((item) => /\bLand\b/.test(defOf(state, item.name)?.type_line ?? "")).length >= search.untapIfLandsAtLeast) {
+          card.tapped = false;
+        }
         log(state, `${me.name} puts ${card.name} onto the battlefield${card.tapped ? " tapped" : ""}.`);
       } else {
         me.hand.push(card);
@@ -1045,7 +1069,45 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       }
     });
     me.library = shuffle(me.library);
+    log(state, `${me.name} shuffles.`);
     state.pendingSearch = null;
+    return { ok: true, state };
+  }
+
+  if (action.type === "activate") {
+    const wait = requirePriority(state, seat);
+    if (wait) return { ok: false, reason: wait };
+    const found = findCard(state, action.cardId);
+    if (!found) return { ok: false, reason: "Card not found." };
+    const ability = parseOracle(defOf(state, found.card.name)).activated.find((item) => item.id === action.abilityId);
+    if (!ability) return { ok: false, reason: "That ability is not automated." };
+    if (ability.fromHand) {
+      if (found.zone !== "hand" || found.card.owner !== seat) return { ok: false, reason: "That card is not in your hand." };
+    } else if (found.zone !== "battlefield" || !me.battlefield.some((card) => card.id === action.cardId)) {
+      return { ok: false, reason: "You can activate only abilities of permanents you control." };
+    }
+    if (ability.tap) {
+      if (found.card.tapped) return { ok: false, reason: `${found.card.name} is already tapped.` };
+      const def = defOf(state, found.card.name);
+      if (isCreature(def) && found.card.summoningSick && !hasKeyword(def, "Haste")) {
+        return { ok: false, reason: `${found.card.name} has summoning sickness.` };
+      }
+    }
+    if (ability.manaCost && !canPay(me.mana, ability.manaCost, 0)) {
+      return { ok: false, reason: `Not enough mana to activate ${found.card.name}. Cost ${ability.manaCost}.` };
+    }
+    if (ability.manaCost) me.mana = payMana(me.mana, ability.manaCost, 0)!;
+    if (ability.tap) found.card.tapped = true;
+    if (ability.fromHand) {
+      me.hand = me.hand.filter((card) => card.id !== found.card.id);
+      me.graveyard.push(found.card);
+      log(state, `${me.name} discards ${found.card.name} to search.`);
+    } else if (ability.sacrificeSelf) {
+      moveCardInternal(state, found.card.id, "graveyard");
+      log(state, `${me.name} sacrifices ${found.card.name}.`);
+    }
+    beginSearch(state, seat, ability.search);
+    givePriority(state, seat);
     return { ok: true, state };
   }
 

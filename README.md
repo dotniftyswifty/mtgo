@@ -37,7 +37,7 @@ Prefab choices are official Commander preconstructed decks, including Counter Bl
 
 ## Rules
 
-The engine reads each card's oracle text and enforces Commander setup, turn structure, priority and the stack for casting and responding, one land per turn, mana payment, commander tax, summoning sickness, combat against a chosen opponent, flying and reach, menace, +1/+1 and -1/-1 counters, proliferate, lands and permanents that enter tapped, common enters-the-battlefield triggers, and templated spell effects such as draw, damage, destroy, exile, counter, scry, and basic-land search. Zones and loss from 0 life, 21 commander damage, poison, or an empty library are automatic.
+The engine reads each card's oracle text and enforces Commander setup, turn structure, priority and the stack for casting and responding, one land per turn, mana payment, commander tax, summoning sickness, combat against a chosen opponent, flying and reach, menace, +1/+1 and -1/-1 counters, proliferate, lands and permanents that enter tapped, common enters-the-battlefield triggers, and templated spell effects such as draw, damage, destroy, exile, counter, scry, and library search. Fetch lands and other search abilities open a picker so you can choose a matching card from your library. Zones and loss from 0 life, 21 commander damage, poison, or an empty library are automatic.
 
 When a spell is cast it goes on the stack. Other players may respond with an instant or a card with flash before it resolves. A creature with flying can be blocked only by a creature with flying or reach. Creatures attack players, not other creatures.
 

@@ -25,7 +25,38 @@ export type SpellEffect =
   | { kind: "exileCreature" }
   | { kind: "counterSpell"; noncreatureOnly?: boolean }
   | { kind: "scry"; count: number }
-  | { kind: "searchBasic"; toBattlefield: number; toHand: number; tapped: boolean };
+  | { kind: "search"; search: SearchSpec };
+
+export type SearchFilter = {
+  basicLand?: boolean;
+  land?: boolean;
+  landTypes?: string[];
+  basicTypes?: string[];
+  gate?: boolean;
+  anyCard?: boolean;
+};
+
+export type SearchSpec = {
+  max: number;
+  filter: SearchFilter;
+  toBattlefield: number;
+  toHand: number;
+  tapped: boolean;
+  optional: boolean;
+  shareType: boolean;
+  untapIfLandsAtLeast?: number;
+  prompt: string;
+};
+
+export type ActivatedAbility = {
+  id: string;
+  label: string;
+  manaCost: string;
+  tap: boolean;
+  sacrificeSelf: boolean;
+  fromHand?: boolean;
+  search: SearchSpec;
+};
 
 export type ParsedOracle = {
   text: string;
@@ -33,6 +64,7 @@ export type ParsedOracle = {
   enterCounters: Array<{ counter: string; count: number }>;
   etb: SpellEffect[];
   spell: SpellEffect[];
+  activated: ActivatedAbility[];
   needsTarget: "any" | "creature" | "player" | "spell" | null;
 };
 
@@ -129,13 +161,125 @@ function parseEffects(text: string): SpellEffect[] {
   if (/Counter target noncreature spell/i.test(text)) effects.push({ kind: "counterSpell", noncreatureOnly: true });
   const scry = text.match(/\bScry (\d+)/i);
   if (scry) effects.push({ kind: "scry", count: Number(scry[1]) });
-  if (/Search your library for a basic land card, put (?:that card|it) onto the battlefield tapped/i.test(text)) {
-    effects.push({ kind: "searchBasic", toBattlefield: 1, toHand: 0, tapped: true });
-  }
-  if (/Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand/i.test(text)) {
-    effects.push({ kind: "searchBasic", toBattlefield: 1, toHand: 1, tapped: true });
-  }
+  const search = parseSearch(text);
+  if (search) effects.push({ kind: "search", search });
   return effects;
+}
+
+function parseMax(text: string): number {
+  const upTo = text.match(/up to (a|one|two|three|four|\d+)/i);
+  if (upTo) return parseCount(upTo[1]) ?? 1;
+  if (/\ba card\b/i.test(text) || /\ba basic land card\b/i.test(text) || /\ba land card\b/i.test(text)) return 1;
+  const n = text.match(/for (a|one|two|three|\d+)/i);
+  return n ? parseCount(n[1]) ?? 1 : 1;
+}
+
+export function parseSearch(text: string): SearchSpec | null {
+  if (!/search your library/i.test(text)) return null;
+  const clause = text.slice(text.toLowerCase().indexOf("search your library"));
+  const optional = /you may search your library/i.test(text);
+  const max = parseMax(clause);
+  const filter: SearchFilter = {};
+  if (/search your library for (?:up to \w+ )?basic land cards?/i.test(clause) || /basic land card/i.test(clause)) {
+    filter.basicLand = true;
+  }
+  if (/\bbasic\b/i.test(clause)) {
+    const basicTypes = landTypesIn(clause);
+    filter.basicLand = true;
+    if (basicTypes.length) filter.basicTypes = basicTypes;
+  }
+  const typed = landTypesIn(clause);
+  if (!filter.basicLand && typed.length && /card/i.test(clause)) filter.landTypes = typed;
+  if (/Gate cards?/i.test(clause)) filter.gate = true;
+  if (/land cards?/i.test(clause) && !filter.basicLand && !filter.landTypes) filter.land = true;
+  if (/search your library for a card\b/i.test(clause)) filter.anyCard = true;
+  if (!filter.basicLand && !filter.land && !filter.landTypes && !filter.gate && !filter.anyCard) filter.land = true;
+
+  let toBattlefield = 0;
+  let toHand = 0;
+  const tapped = /battlefield tapped/i.test(clause);
+  if (/put one onto the battlefield(?: tapped)? and the other into your hand/i.test(clause)) {
+    toBattlefield = 1;
+    toHand = 1;
+  } else if (/onto the battlefield/i.test(clause)) {
+    toBattlefield = max;
+  } else if (/into your hand/i.test(clause)) {
+    toHand = max;
+  } else {
+    toHand = max;
+  }
+  const shareType = /share a land type/i.test(clause);
+  const fabled = clause.match(/if you control (\w+|\d+) or more lands, untap that land/i);
+  const promptBits = [
+    `Search for up to ${max}`,
+    filter.basicLand ? "basic land" : filter.landTypes?.length ? filter.landTypes.join(" or ") : filter.land ? "land" : filter.gate ? "Gate" : "card",
+    toBattlefield && toHand ? "and put one onto the battlefield and the rest into your hand" : toBattlefield ? `and put ${toBattlefield === 1 ? "it" : "them"} onto the battlefield${tapped ? " tapped" : ""}` : "and put into your hand",
+  ];
+  return {
+    max,
+    filter,
+    toBattlefield,
+    toHand,
+    tapped,
+    optional,
+    shareType,
+    untapIfLandsAtLeast: fabled ? parseCount(fabled[1]) ?? 4 : undefined,
+    prompt: promptBits.join(" "),
+  };
+}
+
+export function parseActivated(def: CardDef | null): ActivatedAbility[] {
+  const text = oracleText(def);
+  const abilities: ActivatedAbility[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const cycling = line.match(/^(?:Basic landcycling|Plainscycling|Islandcycling|Swampcycling|Mountaincycling|Forestcycling|Landcycling) ([^ ]+)/i);
+    if (cycling || /Discard this card: Search your library/i.test(line)) {
+      const search = parseSearch(line);
+      if (search) {
+        abilities.push({
+          id: `cycle-${abilities.length}`,
+          label: line,
+          manaCost: cycling?.[1] ?? (line.match(/\{[^}]+\}/g) ?? []).join(""),
+          tap: false,
+          sacrificeSelf: false,
+          fromHand: true,
+          search,
+        });
+      }
+      continue;
+    }
+    if (!/Search your library/i.test(line) || !/:/.test(line)) continue;
+    if (/^(When|Whenever|At )/i.test(line)) continue;
+    const search = parseSearch(line);
+    if (!search) continue;
+    const cost = line.split(":")[0] ?? "";
+    abilities.push({
+      id: `act-${abilities.length}`,
+      label: line,
+      manaCost: (cost.match(/\{[^}]+\}/g) ?? []).filter((sym) => sym.toUpperCase() !== "{T}").join(""),
+      tap: /\{T\}/.test(cost),
+      sacrificeSelf: /Sacrifice this/i.test(cost),
+      search,
+    });
+  }
+  return abilities;
+}
+
+export function cardMatchesSearch(def: CardDef | null, filter: SearchFilter): boolean {
+  if (!def) return false;
+  const type = `${def.type_line} ${(def.card_faces ?? []).map((face) => face.type_line).join(" ")}`;
+  if (filter.anyCard) return true;
+  if (filter.basicLand) {
+    if (!(/\bBasic\b/.test(type) && /\bLand\b/.test(type))) return false;
+    if (filter.basicTypes?.length) return filter.basicTypes.some((basic) => new RegExp(`\\b${basic}\\b`).test(type));
+    return true;
+  }
+  if (filter.landTypes?.length) return filter.landTypes.some((landType) => new RegExp(`\\b${landType}\\b`).test(type));
+  if (filter.gate && /\bGate\b/.test(type)) return true;
+  if (filter.land) return /\bLand\b/.test(type);
+  if (filter.gate) return false;
+  return false;
 }
 
 export function parseOracle(def: CardDef | null): ParsedOracle {
@@ -153,12 +297,13 @@ export function parseOracle(def: CardDef | null): ParsedOracle {
   const etb = parseEffects(etbLines.join("\n"));
   const isSpell = !!def && /\b(Instant|Sorcery)\b/.test(def.type_line);
   const spell = isSpell ? parseEffects(text) : [];
+  const activated = parseActivated(def);
   let needsTarget: ParsedOracle["needsTarget"] = null;
   if (spell.some((effect) => effect.kind === "damageAny")) needsTarget = "any";
   else if (spell.some((effect) => effect.kind === "damageCreature" || effect.kind === "destroyCreature" || effect.kind === "exileCreature")) needsTarget = "creature";
   else if (spell.some((effect) => effect.kind === "counterSpell")) needsTarget = "spell";
   else if (spell.some((effect) => (effect.kind === "draw" || effect.kind === "loseLife") && effect.who === "targetPlayer")) needsTarget = "player";
-  return { text, enterTapped, enterCounters, etb, spell, needsTarget };
+  return { text, enterTapped, enterCounters, etb, spell, activated, needsTarget };
 }
 
 function isLandCard(state: GameState, name: string): boolean {

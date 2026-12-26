@@ -42,6 +42,11 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .pass-dock { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 40; display: flex; gap: 0.6rem; align-items: center; background: rgba(12, 36, 28, 0.96); border: 1px solid #d7b56d; border-radius: 999px; padding: 0.45rem 0.7rem; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
 .pass-dock span { color: var(--muted); }
 .cast-controls { display: grid; gap: 0.3rem; }
+.search-banner { display: grid; gap: 0.6rem; }
+.search-grid { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.search-card { width: 120px; display: grid; gap: 0.25rem; padding: 0.3rem; background: #16382c; border: 1px solid #3d6b56; border-radius: 8px; cursor: pointer; }
+.search-card.on { outline: 2px solid var(--gold); }
+.search-card .card { width: 100%; }
 .topbar span { margin-left: 0.8rem; color: var(--muted); }
 .turn-banner { background: rgba(12, 36, 28, 0.92); border: 1px solid #2f5a48; border-radius: 16px; padding: 1rem 1.1rem; }
 .turn-banner.yours { border-color: var(--gold); box-shadow: 0 0 0 1px rgba(215, 181, 109, 0.35); }
