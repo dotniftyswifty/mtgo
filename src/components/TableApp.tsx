@@ -21,6 +21,32 @@ async function api(path: string, init?: RequestInit) {
   return data;
 }
 
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // HTTP pages on a public IP are not a secure context, so fall back below.
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.left = "-9999px";
+  document.body.appendChild(area);
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } finally {
+    document.body.removeChild(area);
+  }
+  return copied;
+}
+
 export function TableApp({ code }: { code: string }) {
   const [token, setToken] = useState<string | null>(null);
   const [state, setState] = useState<PublicState | null>(null);
@@ -99,17 +125,17 @@ export function TableApp({ code }: { code: string }) {
     }
   }
 
-  async function submitPrefab(prefabId: string) {
+  async function submitPrefab(prefabId: string, commanderName?: string) {
     if (!token) return;
     setError("");
     try {
       const data = await api(`/api/rooms/${code}/deck`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token, prefabId }),
+        body: JSON.stringify({ token, prefabId, commanders: commanderName ? [commanderName] : undefined }),
       });
       applyState(data);
-      setNotice("Prefab deck loaded.");
+      setNotice(commanderName ? `Prefab deck loaded with ${commanderName}.` : "Prefab deck loaded.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load prefab");
     }
@@ -133,6 +159,13 @@ export function TableApp({ code }: { code: string }) {
 
   const opponents = useMemo(() => state?.players.filter((p) => p.seat !== you) ?? [], [state, you]);
   const link = typeof window !== "undefined" ? `${window.location.origin}/room/${code}` : `/room/${code}`;
+
+  async function copyRoomLink() {
+    setError("");
+    const copied = await copyText(link);
+    if (copied) setNotice("Room link copied.");
+    else setError("Could not copy automatically. Select the link and copy it.");
+  }
 
   if (!token || state?.you === null) {
     return (
@@ -158,8 +191,10 @@ export function TableApp({ code }: { code: string }) {
             <h1>{state.maxPlayers}-player Commander</h1>
             <p>Share this link: <code>{link}</code></p>
           </div>
-          <button onClick={() => navigator.clipboard.writeText(link)}>Copy link</button>
+          <button onClick={() => void copyRoomLink()}>Copy link</button>
         </header>
+        {notice ? <p className="ok">{notice}</p> : null}
+        {error ? <p className="error">{error}</p> : null}
         <section className="seats">
           {Array.from({ length: state.maxPlayers }).map((_, seat) => {
             const p = state.players[seat];
@@ -183,20 +218,36 @@ export function TableApp({ code }: { code: string }) {
           <p>Paste a 100-card Commander list, or pick a real precon. The table checks count, singleton, and color identity.</p>
           <div className="prefab-grid">
             {prefabs.map((p) => (
-              <button key={p.id} className="prefab" onClick={() => submitPrefab(p.id)}>
-                <span className="prefab-art">
-                  {p.commanders.map((c) => (
-                    <img
-                      key={c.name}
-                      src={c.image || `/api/cards/image?name=${encodeURIComponent(c.name)}`}
-                      alt={c.name}
-                    />
-                  ))}
-                </span>
-                <strong>{p.name}</strong>
-                <span>{p.commanders.map((c) => c.name).join(" + ")}</span>
-                <small>{p.set}</small>
-              </button>
+              p.commanders.length > 1 ? (
+                <article key={p.id} className="prefab prefab-multi">
+                  <strong>{p.name}</strong>
+                  <span>Choose a commander</span>
+                  <small>{p.set}</small>
+                  <div className="prefab-choices">
+                    {p.commanders.map((c) => (
+                      <button key={c.name} type="button" className="prefab-choice" onClick={() => submitPrefab(p.id, c.name)}>
+                        <img src={c.image || `/api/cards/image?name=${encodeURIComponent(c.name)}`} alt={c.name} />
+                        <span>{c.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </article>
+              ) : (
+                <button key={p.id} className="prefab" onClick={() => submitPrefab(p.id, p.commanders[0]?.name)}>
+                  <span className="prefab-art">
+                    {p.commanders.map((c) => (
+                      <img
+                        key={c.name}
+                        src={c.image || `/api/cards/image?name=${encodeURIComponent(c.name)}`}
+                        alt={c.name}
+                      />
+                    ))}
+                  </span>
+                  <strong>{p.name}</strong>
+                  <span>{p.commanders.map((c) => c.name).join(" + ")}</span>
+                  <small>{p.set}</small>
+                </button>
+              )
             ))}
           </div>
           <label>
