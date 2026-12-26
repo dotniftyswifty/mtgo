@@ -11,6 +11,22 @@ npm install
 npm run dev
 ```
 
+Open it as `http://localhost:3000` or as `http://<this-machine-ip>:3000`. Next.js only hydrates the page when that host is allowed, so the config permits localhost, every address on this machine, and any extra hosts in `ALLOWED_DEV_ORIGINS` (comma-separated hostnames or IPs, no scheme or port required).
+
+On a VPS, after pulling a change:
+
+```bash
+git pull origin main
+npm install
+npm run dev
+```
+
+If the public hostname is not bound on the machine, start with that host allowed:
+
+```bash
+ALLOWED_DEV_ORIGINS=your.public.host npm run dev
+```
+
 Create a room, choose 2, 3, or 4 players, then share the room link. Each player submits a deck, the host starts, and everyone keeps or mulligans.
 
 ## Cards
