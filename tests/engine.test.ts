@@ -484,7 +484,9 @@ test("an instant can respond to a sorcery on the stack", () => {
   const mana = applyAction(state, other, { type: "tapForMana", cardId: mountainCard!.id });
   assert.equal(mana.ok, true);
   if (mana.ok) state = mana.state;
-  const response = applyAction(state, other, { type: "cast", cardId: shockCard!.id, from: "hand" });
+  const untargeted = applyAction(state, other, { type: "cast", cardId: shockCard!.id, from: "hand" });
+  assert.equal(untargeted.ok, false);
+  const response = applyAction(state, other, { type: "cast", cardId: shockCard!.id, from: "hand", targets: [{ kind: "player", seat: active }] });
   assert.equal(response.ok, true);
   if (response.ok) state = response.state;
   assert.equal(state.stack.length, 2);
@@ -549,6 +551,108 @@ test("a ground creature cannot block a flyer, but reach can", () => {
     blocks: [{ cardId: spiderCard.id, attackerId: drake!.id }],
   });
   assert.equal(legal.ok, true);
+});
+
+test("a land that says it enters tapped comes in tapped and cannot be tapped for mana", () => {
+  const guildgate: CardDef = {
+    name: "Boros Guildgate",
+    mana_cost: "",
+    cmc: 0,
+    type_line: "Land — Gate",
+    oracle_text: "This land enters tapped.\n{T}: Add {R} or {W}.",
+    colors: [],
+    color_identity: ["R", "W"],
+    power: null,
+    toughness: null,
+    loyalty: null,
+    keywords: [],
+    produced_mana: ["R", "W"],
+    layout: "normal",
+    card_faces: null,
+  };
+  let state = startedCustom(
+    { "Giada, Font of Hope": commander, Plains: plains, "Boros Guildgate": guildgate },
+    [
+      { name: "Giada, Font of Hope", count: 1 },
+      { name: "Boros Guildgate", count: 1 },
+      { name: "Plains", count: 98 },
+    ],
+    "Giada, Font of Hope",
+  );
+  const active = state.active;
+  state = passUntilPhase(state, "main1", active);
+  const gate = findNamed(state, active, "Boros Guildgate");
+  assert.ok(gate);
+  if (!state.players[active].hand.some((c) => c.id === gate!.id)) {
+    const moved = applyAction(state, 0, { type: "moveCard", cardId: gate!.id, to: "hand", toSeat: active });
+    assert.equal(moved.ok, true);
+    if (moved.ok) state = moved.state;
+  }
+  const inHand = state.players[active].hand.find((c) => c.name === "Boros Guildgate");
+  assert.ok(inHand);
+  const played = applyAction(state, active, { type: "playLand", cardId: inHand!.id });
+  assert.equal(played.ok, true);
+  if (played.ok) state = played.state;
+  const entered = state.players[active].battlefield.find((c) => c.name === "Boros Guildgate");
+  assert.equal(entered?.tapped, true);
+  const tapped = applyAction(state, active, { type: "tapForMana", cardId: entered!.id, color: "R" });
+  assert.equal(tapped.ok, false);
+});
+
+test("a check land enters untapped only when its condition is met", () => {
+  const checkLand: CardDef = {
+    name: "Rootbound Crag",
+    mana_cost: "",
+    cmc: 0,
+    type_line: "Land",
+    oracle_text: "This land enters tapped unless you control a Mountain or a Forest.\n{T}: Add {R} or {G}.",
+    colors: [],
+    color_identity: ["R", "G"],
+    power: null,
+    toughness: null,
+    loyalty: null,
+    keywords: [],
+    produced_mana: ["R", "G"],
+    layout: "normal",
+    card_faces: null,
+  };
+  const mountain: CardDef = {
+    name: "Mountain",
+    mana_cost: "",
+    cmc: 0,
+    type_line: "Basic Land — Mountain",
+    oracle_text: "{T}: Add {R}.",
+    colors: [],
+    color_identity: ["R"],
+    power: null,
+    toughness: null,
+    loyalty: null,
+    keywords: [],
+    produced_mana: ["R"],
+    layout: "normal",
+    card_faces: null,
+  };
+  let state = startedCustom(
+    { "Giada, Font of Hope": commander, Plains: plains, Mountain: mountain, "Rootbound Crag": checkLand },
+    [
+      { name: "Giada, Font of Hope", count: 1 },
+      { name: "Rootbound Crag", count: 1 },
+      { name: "Mountain", count: 1 },
+      { name: "Plains", count: 97 },
+    ],
+    "Giada, Font of Hope",
+  );
+  const active = state.active;
+  state = passUntilPhase(state, "main1", active);
+  const crag = findNamed(state, active, "Rootbound Crag")!;
+  if (!state.players[active].hand.some((c) => c.id === crag.id)) {
+    const moved = applyAction(state, 0, { type: "moveCard", cardId: crag.id, to: "hand", toSeat: active });
+    if (moved.ok) state = moved.state;
+  }
+  const playedTapped = applyAction(state, active, { type: "playLand", cardId: state.players[active].hand.find((c) => c.name === "Rootbound Crag")!.id });
+  assert.equal(playedTapped.ok, true);
+  if (playedTapped.ok) state = playedTapped.state;
+  assert.equal(state.players[active].battlefield.find((c) => c.name === "Rootbound Crag")?.tapped, true);
 });
 
 test("+1/+1 counters stay after cleanup and proliferate adds another", () => {

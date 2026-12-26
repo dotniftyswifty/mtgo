@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Action, CardDef, Color, Phase, PublicCard, PublicPlayer, PublicState, Seat } from "@/lib/types";
+import type { Action, CardDef, Color, Phase, PublicCard, PublicPlayer, PublicState, Seat, SpellTarget } from "@/lib/types";
 import { PHASE_LABEL } from "@/lib/types";
 import { canBlockAttacker } from "@/lib/mana";
+import { parseOracle } from "@/lib/oracle";
 
 const TURN_STEPS: Array<{ id: string; label: string; phases: Phase[] }> = [
   { id: "untap", label: "Untap", phases: ["untap"] },
@@ -143,6 +144,9 @@ export function TableApp({ code }: { code: string }) {
   const [proliferateSeats, setProliferateSeats] = useState<number[]>([]);
   const [joinName, setJoinName] = useState("");
   const [bottomPick, setBottomPick] = useState<string[]>([]);
+  const [targetPick, setTargetPick] = useState<Record<string, string>>({});
+  const [scryBottom, setScryBottom] = useState<string[]>([]);
+  const [searchPick, setSearchPick] = useState<string[]>([]);
   const versionRef = useRef(0);
 
   const you = state?.you ?? null;
@@ -428,6 +432,12 @@ export function TableApp({ code }: { code: string }) {
           <button onClick={() => act({ type: "concede" })}>Concede</button>
         </div>
       </header>
+      <div className="pass-dock">
+        <button className="primary" onClick={() => act({ type: "pass" })} disabled={!hasPriority}>
+          {hasPriority ? "Pass" : `Waiting for ${priorityName}`}
+        </button>
+        <span>{PHASE_LABEL[state.phase]}</span>
+      </div>
       <section className={`turn-banner ${myTurn ? "yours" : ""}`}>
         <p className="eyebrow">{myTurn ? "Your turn" : "Opponent's turn"}</p>
         <h2>{activeName} is the active player</h2>
@@ -463,6 +473,78 @@ export function TableApp({ code }: { code: string }) {
           {state.pendingLegend.cardIds.map((id) => (
             <button key={id} onClick={() => act({ type: "chooseLegend", keepId: id })}>Keep {id.slice(-4)}</button>
           ))}
+        </div>
+      ) : null}
+      {state.pendingEnter && state.pendingEnter.seat === you ? (
+        <div className="banner">
+          {state.pendingEnter.kind === "payLife"
+            ? `Pay ${state.pendingEnter.life ?? 2} life to have this land enter untapped?`
+            : `Reveal a matching card from your hand so this land can enter untapped?`}
+          {state.pendingEnter.kind === "payLife" ? (
+            <>
+              <button className="primary" onClick={() => act({ type: "chooseEnter", payOrReveal: true })}>Pay {state.pendingEnter.life ?? 2} life</button>
+              <button onClick={() => act({ type: "chooseEnter", payOrReveal: false })}>Enter tapped</button>
+            </>
+          ) : (
+            <>
+              {(me.hand ?? [])
+                .filter((card) => (state.pendingEnter?.types ?? []).some((type) => new RegExp(`\\b${type}\\b`, "i").test(`${card.name} ${card.def?.type_line ?? ""}`)))
+                .map((card) => (
+                  <button key={card.id} className="primary" onClick={() => act({ type: "chooseEnter", payOrReveal: true, revealId: card.id })}>
+                    Reveal {card.name}
+                  </button>
+                ))}
+              <button onClick={() => act({ type: "chooseEnter", payOrReveal: false })}>Enter tapped</button>
+            </>
+          )}
+        </div>
+      ) : null}
+      {state.pendingScry && state.pendingScry.seat === you ? (
+        <div className="banner">
+          Scry: choose which of these cards go to the bottom. The rest stay on top.
+          {(state.scryCards ?? []).map((card) => (
+            <label key={card.id} className="row">
+              <input
+                type="checkbox"
+                checked={scryBottom.includes(card.id)}
+                onChange={() => setScryBottom((prev) => (prev.includes(card.id) ? prev.filter((id) => id !== card.id) : [...prev, card.id]))}
+              />
+              Bottom {card.name}
+            </label>
+          ))}
+          <button
+            className="primary"
+            onClick={() => {
+              act({ type: "chooseScry", bottomIds: scryBottom });
+              setScryBottom([]);
+            }}
+          >
+            Finish scry
+          </button>
+        </div>
+      ) : null}
+      {state.pendingSearch && state.pendingSearch.seat === you ? (
+        <div className="banner">
+          Search your library for up to {state.pendingSearch.toBattlefield + state.pendingSearch.toHand} basic land(s).
+          {(state.searchCards ?? []).map((card) => (
+            <label key={card.id} className="row">
+              <input
+                type="checkbox"
+                checked={searchPick.includes(card.id)}
+                onChange={() => setSearchPick((prev) => (prev.includes(card.id) ? prev.filter((id) => id !== card.id) : [...prev, card.id]))}
+              />
+              {card.name}
+            </label>
+          ))}
+          <button
+            className="primary"
+            onClick={() => {
+              act({ type: "chooseSearch", cardIds: searchPick });
+              setSearchPick([]);
+            }}
+          >
+            Confirm search
+          </button>
         </div>
       ) : null}
       {state.status === "finished" ? (
@@ -593,9 +675,14 @@ export function TableApp({ code }: { code: string }) {
                       Play land
                     </button>
                   ) : (
-                    <button onClick={() => act({ type: "cast", cardId: card.id, from: "hand" })} disabled={!!reason} title={reason ?? "Cast this spell"}>
-                      Cast
-                    </button>
+                    <CastControls
+                      card={card}
+                      state={state}
+                      reason={reason}
+                      value={targetPick[card.id] ?? ""}
+                      onChange={(value) => setTargetPick({ ...targetPick, [card.id]: value })}
+                      onCast={(targets) => act({ type: "cast", cardId: card.id, from: "hand", targets })}
+                    />
                   )}
                 </div>
                 {reason ? <small className="illegal">{reason}</small> : null}
@@ -609,9 +696,15 @@ export function TableApp({ code }: { code: string }) {
             return (
               <div key={card.id} className="hand-card">
                 <CardTile card={card} onClick={() => setSelected(card)} />
-                <button onClick={() => act({ type: "cast", cardId: card.id, from: "command" })} disabled={!!reason} title={reason ?? "Cast commander"}>
-                  Cast commander {me.commanderCasts[card.commanderKey ?? ""] ? `(tax ${2 * me.commanderCasts[card.commanderKey ?? ""]})` : ""}
-                </button>
+                <CastControls
+                  card={card}
+                  state={state}
+                  reason={reason}
+                  value={targetPick[card.id] ?? ""}
+                  onChange={(value) => setTargetPick({ ...targetPick, [card.id]: value })}
+                  onCast={(targets) => act({ type: "cast", cardId: card.id, from: "command", targets })}
+                  label={`Cast commander ${me.commanderCasts[card.commanderKey ?? ""] ? `(tax ${2 * me.commanderCasts[card.commanderKey ?? ""]})` : ""}`}
+                />
                 {reason ? <small className="illegal">{reason}</small> : null}
               </div>
             );
@@ -823,6 +916,68 @@ function ManaTap({ card, onTapMana }: { card: PublicCard; onTapMana: (card: Publ
       {colors.map((color) => (
         <button key={color} onClick={() => onTapMana(card, color)}>Tap {color}</button>
       ))}
+    </div>
+  );
+}
+
+function parseTarget(value: string): SpellTarget | null {
+  if (!value) return null;
+  const [kind, id] = value.split(":");
+  if (kind === "player") return { kind: "player", seat: Number(id) };
+  if (kind === "card") return { kind: "card", cardId: id };
+  if (kind === "spell") return { kind: "spell", stackId: id };
+  return null;
+}
+
+function CastControls({
+  card,
+  state,
+  reason,
+  value,
+  onChange,
+  onCast,
+  label = "Cast",
+}: {
+  card: PublicCard;
+  state: PublicState;
+  reason: string | null;
+  value: string;
+  onChange: (value: string) => void;
+  onCast: (targets?: SpellTarget[]) => void;
+  label?: string;
+}) {
+  const need = parseOracle(card.def).needsTarget;
+  const target = parseTarget(value);
+  const blocked = !!reason || (!!need && !target);
+  return (
+    <div className="cast-controls">
+      {need ? (
+        <select value={value} onChange={(e) => onChange(e.target.value)} disabled={!!reason}>
+          <option value="">Choose a target</option>
+          {need === "player" || need === "any"
+            ? state.players.filter((p) => !p.lost).map((p) => (
+                <option key={`p-${p.seat}`} value={`player:${p.seat}`}>{p.name}</option>
+              ))
+            : null}
+          {need === "creature" || need === "any"
+            ? state.players.flatMap((p) =>
+                p.battlefield
+                  .filter((perm) => need === "any" || perm.def?.type_line.includes("Creature"))
+                  .map((perm) => (
+                    <option key={perm.id} value={`card:${perm.id}`}>{perm.name}</option>
+                  )),
+              )
+            : null}
+          {need === "spell"
+            ? state.stack.map((item) => (
+                <option key={item.id} value={`spell:${item.id}`}>{item.card.name}</option>
+              ))
+            : null}
+        </select>
+      ) : null}
+      <button onClick={() => onCast(target ? [target] : [])} disabled={blocked} title={reason ?? (need && !target ? "Choose a target" : label)}>
+        {label}
+      </button>
     </div>
   );
 }

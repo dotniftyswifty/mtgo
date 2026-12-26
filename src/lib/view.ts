@@ -40,11 +40,29 @@ export function publicState(state: GameState, seat: Seat | null, version = 0): P
     };
   });
   const { players: _p, stack, defs: _d, ...rest } = state;
+  const scryCards =
+    seat !== null && state.pendingScry?.seat === seat
+      ? state.pendingScry.cardIds
+          .map((id) => state.players[seat].library.find((card) => card.id === id))
+          .filter((card): card is NonNullable<typeof card> => !!card)
+          .map((card) => pubCard(card, state.defs))
+      : null;
+  const searchCards =
+    seat !== null && state.pendingSearch?.seat === seat
+      ? state.players[seat].library
+          .filter((card) => {
+            const def = state.defs[card.name] ?? state.defs[card.name.split(" // ")[0]];
+            return !!def && /\bBasic\b/.test(def.type_line) && /\bLand\b/.test(def.type_line);
+          })
+          .map((card) => pubCard(card, state.defs))
+      : null;
   return {
     ...rest,
     you: seat,
     players,
     stack: stack.map((item) => ({ ...item, def: state.defs[item.card.name] ?? null })),
+    scryCards,
+    searchCards,
     catalogHint: "Card names, mana costs, types, oracle text, color identity, and power/toughness come from Scryfall.",
     version,
   };

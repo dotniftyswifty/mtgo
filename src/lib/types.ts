@@ -97,6 +97,11 @@ export type PlayerState = {
   lossReason: string | null;
 };
 
+export type SpellTarget =
+  | { kind: "player"; seat: Seat }
+  | { kind: "card"; cardId: string }
+  | { kind: "spell"; stackId: string };
+
 export type StackItem = {
   id: string;
   kind: "spell";
@@ -104,6 +109,27 @@ export type StackItem = {
   controller: Seat;
   from: "hand" | "command";
   taxPaid: number;
+  targets: SpellTarget[];
+};
+
+export type PendingEnter = {
+  seat: Seat;
+  cardId: string;
+  kind: "payLife" | "reveal";
+  life?: number;
+  types?: string[];
+};
+
+export type PendingScry = {
+  seat: Seat;
+  cardIds: string[];
+};
+
+export type PendingSearch = {
+  seat: Seat;
+  toBattlefield: number;
+  toHand: number;
+  tapped: boolean;
 };
 
 export type LogEntry = { t: number; text: string };
@@ -132,6 +158,9 @@ export type GameState = {
   mulliganStage: "declare" | "bottom";
   pendingCommander: { seat: Seat; cardId: string } | null;
   pendingLegend: { seat: Seat; cardIds: string[] } | null;
+  pendingEnter: PendingEnter | null;
+  pendingScry: PendingScry | null;
+  pendingSearch: PendingSearch | null;
   drawn: boolean;
   defs: Record<string, CardDef>;
 };
@@ -159,6 +188,8 @@ export type PublicState = Omit<GameState, "players" | "stack" | "defs"> & {
   you: Seat | null;
   players: PublicPlayer[];
   stack: Array<StackItem & { def: CardDef | null }>;
+  scryCards: PublicCard[] | null;
+  searchCards: PublicCard[] | null;
   catalogHint: string;
   version: number;
 };
@@ -173,7 +204,7 @@ export type Action =
   | { type: "pass" }
   | { type: "playLand"; cardId: string }
   | { type: "tapForMana"; cardId: string; color?: Color }
-  | { type: "cast"; cardId: string; from: "hand" | "command"; x?: number }
+  | { type: "cast"; cardId: string; from: "hand" | "command"; x?: number; targets?: SpellTarget[] }
   | { type: "declareAttackers"; attacks: Array<{ cardId: string; defender: Seat }> }
   | { type: "declareBlockers"; blocks: Array<{ cardId: string; attackerId: string }> }
   | { type: "adjustLife"; seat: Seat; delta: number }
@@ -190,6 +221,9 @@ export type Action =
   | { type: "modifyPT"; cardId: string; power: number; toughness: number }
   | { type: "addCounter"; cardId?: string; seat?: Seat; counter: string; amount: number }
   | { type: "proliferate"; cardIds: string[]; seats: Seat[] }
+  | { type: "chooseEnter"; payOrReveal: boolean; revealId?: string }
+  | { type: "chooseScry"; bottomIds: string[] }
+  | { type: "chooseSearch"; cardIds: string[] }
   | { type: "concede" }
   | { type: "scoopCommander"; cardId: string; toCommand: boolean };
 
