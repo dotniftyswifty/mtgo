@@ -31,6 +31,8 @@ export type CardDef = {
   keywords: string[];
   produced_mana: string[];
   layout: string | null;
+  image_png?: string | null;
+  image_png_back?: string | null;
   card_faces: Array<{
     name: string;
     mana_cost: string;
@@ -40,6 +42,7 @@ export type CardDef = {
     power: string | null;
     toughness: string | null;
     loyalty: string | null;
+    image_png?: string | null;
   }> | null;
   legal_commander?: string;
 };

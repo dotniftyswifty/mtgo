@@ -29,8 +29,10 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .ok { color: var(--ok); }
 .seats, .prefab-grid, .opponents { display: grid; gap: 0.8rem; }
 .seats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin: 1rem 0; }
-.prefab-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-.prefab { display: grid; text-align: left; gap: 0.2rem; min-height: 92px; }
+.prefab-grid { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.prefab { display: grid; text-align: left; gap: 0.35rem; min-height: 92px; padding: 0.55rem; }
+.prefab-art { display: flex; gap: 0.35rem; justify-content: center; }
+.prefab-art img { width: 100%; max-width: 168px; border-radius: 10px; display: block; background: #0b1c16; }
 .table { padding: 0.8rem; display: grid; gap: 0.8rem; }
 .topbar { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
 .topbar span { margin-left: 0.8rem; color: var(--muted); }
@@ -38,7 +40,8 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .board header, .life { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; }
 .life strong { font-size: 1.8rem; }
 .cards, .hand, .command-row { display: flex; flex-wrap: wrap; gap: 0.45rem; }
-.card { width: 132px; min-height: 92px; display: grid; text-align: left; background: #17382c; }
+.card { width: 146px; min-height: 0; display: grid; gap: 0.2rem; padding: 0; text-align: left; background: transparent; border: 0; }
+.card img { width: 100%; height: auto; display: block; border-radius: 10px; background: #0b1c16; }
 .card.tapped, .perm.tapped { transform: rotate(8deg); opacity: 0.8; }
 .hand-card, .perm { display: grid; gap: 0.25rem; }
 .center { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 0.8rem; }
@@ -46,6 +49,7 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .banner.error { background: #4a2420; }
 .banner.ok { background: #1d4a32; }
 .detail { position: fixed; right: 1rem; bottom: 1rem; width: min(380px, calc(100% - 2rem)); max-height: 80vh; overflow: auto; z-index: 5; }
+.detail-art { width: 100%; border-radius: 12px; display: block; margin: 0.4rem 0 0.8rem; background: #0b1c16; }
 .detail pre { white-space: pre-wrap; font-family: Georgia, serif; }
 .hint { color: var(--gold); }
 .cmd-dmg { display: flex; flex-wrap: wrap; gap: 0.4rem; font-size: 0.85rem; }
