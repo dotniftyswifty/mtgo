@@ -1127,7 +1127,8 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
           if (card) p.hand.push(card);
         }
         p.needsBottom = bottomCount(state, p);
-        if (p.needsBottom === 0) p.keptHand = true;
+        p.keptHand = false;
+        p.mulliganDeclared = false;
       }
       if (state.players.some((p) => p.needsBottom > 0)) state.mulliganStage = "bottom";
       else if (state.players.every((p) => p.keptHand)) beginPlay(state);

@@ -1044,14 +1044,19 @@ function CastControls({
   );
 }
 
+function isCustomToken(card: PublicCard): boolean {
+  return card.def?.layout === "token" && !card.def.image_png;
+}
+
 function CardTile({ card, onClick }: { card: PublicCard; onClick: () => void }) {
   const [failed, setFailed] = useState(false);
+  const textOnly = failed || isCustomToken(card);
   return (
     <button className={`card ${card.tapped ? "tapped" : ""}`} onClick={onClick} title={card.name}>
-      {failed ? (
+      {textOnly ? (
         <>
           <strong>{card.name}</strong>
-          <span>{card.def?.mana_cost || "—"}</span>
+          <span>{card.def?.power && card.def?.toughness ? `${card.def.power}/${card.def.toughness}` : card.def?.mana_cost || "—"}</span>
           <small>{card.def?.type_line}</small>
         </>
       ) : (
@@ -1093,7 +1098,14 @@ function CardDetail({
   return (
     <aside className="detail">
       <button className="close" onClick={onClose}>Close</button>
-      <img className="detail-art" src={cardImageSrc(card, card.transformed ? "back" : "front")} alt={card.name} />
+      {isCustomToken(card) ? (
+        <div className="detail-art token-face">
+          <strong>{card.name}</strong>
+          <span>{card.def?.power} / {card.def?.toughness}</span>
+        </div>
+      ) : (
+        <img className="detail-art" src={cardImageSrc(card, card.transformed ? "back" : "front")} alt={card.name} />
+      )}
       {card.def?.image_png_back ? <img className="detail-art" src={cardImageSrc(card, "back")} alt={`${card.name} back`} /> : null}
       <h2>{card.name}</h2>
       <p>{card.def?.mana_cost} · {card.def?.type_line}</p>
@@ -1106,7 +1118,7 @@ function CardDetail({
       <p className="hint">Manual table. Move this card, tap it, and change its counters yourself.</p>
       {onTap ? <button onClick={onTap}>{card.tapped ? "Untap" : "Tap"}</button> : null}
       {onTransform && (card.def?.image_png_back || card.def?.card_faces) ? <button onClick={onTransform}>{card.transformed ? "Show front" : "Transform"}</button> : null}
-      {onTop ? <button onClick={onTop}>Put on top of library</button> : null}
+      {onTop && !isCustomToken(card) ? <button onClick={onTop}>Put on top of library</button> : null}
       {onMove ? (
         <div className="row wrap">
           {(["hand", "battlefield", "graveyard", "exile", "command", "library"] as const).map((z) => (

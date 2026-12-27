@@ -183,7 +183,10 @@ test("multiplayer first mulligan is free", () => {
   }
   assert.equal(state.players[first].mulligans, 1);
   assert.equal(state.players[first].needsBottom, 0);
-  assert.equal(state.players[first].keptHand, true);
+  assert.equal(state.players[first].keptHand, false);
+  assert.equal(state.status, "mulligan");
+  const secondMull = applyAction(state, first, { type: "mulligan" });
+  assert.equal(secondMull.ok, true);
 });
 
 test("20 commander damage does not lose, 21 does, and two commanders do not add", () => {
@@ -437,14 +440,19 @@ test("a check land enters untapped only when its condition is met", () => {
     "Giada, Font of Hope",
   );
   const active = state.active;
-  state = passUntilPhase(state, "main1", active);
+  state.phase = "main1";
+  state.priority = active;
+  state.stack = [];
   const crag = findNamed(state, active, "Rootbound Crag")!;
   if (!state.players[active].hand.some((c) => c.id === crag.id)) {
-    const moved = applyAction(state, 0, { type: "moveCard", cardId: crag.id, to: "hand", toSeat: active });
+    const moved = applyAction(state, active, { type: "moveCard", cardId: crag.id, to: "hand", toSeat: active });
+    assert.equal(moved.ok, true);
     if (moved.ok) state = moved.state;
+    state.phase = "main1";
+    state.priority = active;
   }
   const playedTapped = applyAction(state, active, { type: "playLand", cardId: state.players[active].hand.find((c) => c.name === "Rootbound Crag")!.id });
-  assert.equal(playedTapped.ok, true);
+  assert.equal(playedTapped.ok, true, playedTapped.ok ? "" : playedTapped.reason);
   if (playedTapped.ok) state = playedTapped.state;
   assert.equal(state.players[active].battlefield.find((c) => c.name === "Rootbound Crag")?.tapped, true);
 });
