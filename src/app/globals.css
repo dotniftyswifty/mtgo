@@ -43,6 +43,10 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .pass-dock span { color: var(--muted); }
 .cast-controls { display: grid; gap: 0.3rem; }
 .search-banner { display: grid; gap: 0.6rem; }
+.search-banner label.row { justify-content: flex-start; width: max-content; white-space: nowrap; }
+.search-banner input[type="checkbox"] { width: auto; }
+.token-face { display: grid; place-items: center; gap: 0.35rem; min-height: 220px; background: #16382c; border: 1px solid #3d6b56; border-radius: 8px; }
+.card:not(:has(img)) { min-height: 188px; align-content: center; padding: 0.5rem; background: #16382c; border: 1px solid #3d6b56; border-radius: 10px; }
 .search-grid { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .search-card { width: 140px; display: grid; gap: 0.25rem; padding: 0.3rem; background: #16382c; border: 1px solid #3d6b56; border-radius: 8px; }
 .search-card .card { width: 100%; }

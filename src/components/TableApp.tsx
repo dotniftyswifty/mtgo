@@ -148,6 +148,13 @@ export function TableApp({ code }: { code: string }) {
   const [scryBottom, setScryBottom] = useState<string[]>([]);
   const [searchPick, setSearchPick] = useState<string[]>([]);
   const [lookQuery, setLookQuery] = useState("");
+  const [lookLandsOnly, setLookLandsOnly] = useState(false);
+  const [lookCount, setLookCount] = useState(1);
+  const [surveilGrave, setSurveilGrave] = useState<string[]>([]);
+  const [tokenName, setTokenName] = useState("Soldier");
+  const [tokenPower, setTokenPower] = useState("1");
+  const [tokenToughness, setTokenToughness] = useState("1");
+  const [counterName, setCounterName] = useState("loyalty");
   const versionRef = useRef(0);
 
   const you = state?.you ?? null;
@@ -396,8 +403,8 @@ export function TableApp({ code }: { code: string }) {
           ))}
         </div>
         <div className="row">
-          <button className="primary" onClick={() => act({ type: "keepHand" })} disabled={me.keptHand || me.mulliganDeclared || state.mulliganStage !== "declare"}>Keep</button>
-          <button onClick={() => act({ type: "mulligan" })} disabled={me.keptHand || me.mulliganDeclared || state.mulliganStage !== "declare"}>Mulligan</button>
+          <button className="primary" onClick={() => act({ type: "keepHand" })} disabled={me.keptHand || me.mulliganDeclared || state.mulliganStage !== "declare" || state.mulliganActor !== you}>Keep</button>
+          <button onClick={() => act({ type: "mulligan" })} disabled={me.keptHand || me.mulliganDeclared || state.mulliganStage !== "declare" || state.mulliganActor !== you}>Mulligan</button>
           {me.needsBottom > 0 ? (
             <button className="primary" onClick={() => act({ type: "bottomCards", cardIds: bottomPick })}>
               Put {me.needsBottom} on bottom
@@ -428,16 +435,23 @@ export function TableApp({ code }: { code: string }) {
         </div>
         <div className="row wrap">
           <button className="primary" onClick={() => act({ type: "draw" })}>Draw a card</button>
-          <button onClick={() => act({ type: "scry", count: 1 })}>Scry 1</button>
+          <label className="row">
+            Look
+            <input type="number" min={1} max={20} value={lookCount} onChange={(e) => setLookCount(Math.max(1, Number(e.target.value) || 1))} style={{ width: "3.5rem" }} />
+          </label>
+          <button onClick={() => act({ type: "scry", count: lookCount })}>Scry</button>
+          <button onClick={() => act({ type: "surveil", count: lookCount })}>Surveil</button>
+          <button onClick={() => act({ type: "mill", count: lookCount })}>Mill</button>
           <button onClick={() => act({ type: "startSearch" })}>Search library</button>
           <button onClick={() => act({ type: "shuffle" })}>Shuffle</button>
+          <button onClick={() => act({ type: "untapAll" })}>Untap all</button>
           <button onClick={() => act({ type: "concede" })}>Concede</button>
         </div>
       </header>
       <section className="turn-banner yours">
         <p className="eyebrow">Manual play</p>
         <h2>You control your own cards</h2>
-        <p>Draw when you want. Move cards to the battlefield, graveyard, or exile. Put counters on permanents and change them. Search your library when a card lets you, then shuffle.</p>
+        <p>Draw, mill, mulligan, scry, surveil, reveal a card from your hand, search your library for a land or any other card, then shuffle. Move cards, tap, and change counters yourself.</p>
       </section>
       {error ? <div className="banner error">{error}</div> : null}
       {state.pendingCommander && state.pendingCommander.seat === you ? (
@@ -477,6 +491,30 @@ export function TableApp({ code }: { code: string }) {
               <button onClick={() => act({ type: "chooseEnter", payOrReveal: false })}>Enter tapped</button>
             </>
           )}
+        </div>
+      ) : null}
+      {state.pendingSurveil && state.pendingSurveil.seat === you ? (
+        <div className="banner">
+          Surveil: choose which of these cards go to the graveyard. The rest stay on top.
+          {(state.surveilCards ?? []).map((card) => (
+            <label key={card.id} className="row">
+              <input
+                type="checkbox"
+                checked={surveilGrave.includes(card.id)}
+                onChange={() => setSurveilGrave((prev) => (prev.includes(card.id) ? prev.filter((id) => id !== card.id) : [...prev, card.id]))}
+              />
+              Graveyard {card.name}
+            </label>
+          ))}
+          <button
+            className="primary"
+            onClick={() => {
+              act({ type: "chooseSurveil", graveyardIds: surveilGrave });
+              setSurveilGrave([]);
+            }}
+          >
+            Finish surveil
+          </button>
         </div>
       ) : null}
       {state.pendingScry && state.pendingScry.seat === you ? (
@@ -531,16 +569,23 @@ export function TableApp({ code }: { code: string }) {
         <div className="banner search-banner">
           <strong>Search your library</strong>
           <p>Find the card you need, move it, then shuffle.</p>
-          <input value={lookQuery} onChange={(e) => setLookQuery(e.target.value)} placeholder="Filter by card name" />
+          <input value={lookQuery} onChange={(e) => setLookQuery(e.target.value)} placeholder="Filter by card name, such as Forest" />
+          <label className="row">
+            <input type="checkbox" checked={lookLandsOnly} onChange={(e) => setLookLandsOnly(e.target.checked)} />
+            Lands only
+          </label>
           <div className="search-grid">
             {(state.lookCards ?? [])
-              .filter((card) => card.name.toLowerCase().includes(lookQuery.trim().toLowerCase()))
+              .filter((card) => card.name.toLowerCase().includes(lookQuery.trim().toLowerCase()) || (card.def?.type_line ?? "").toLowerCase().includes(lookQuery.trim().toLowerCase()))
+              .filter((card) => !lookLandsOnly || (card.def?.type_line ?? "").includes("Land"))
               .map((card) => (
                 <div key={card.id} className="search-card">
                   <CardTile card={card} onClick={() => setSelected(card)} />
                   <span>{card.name}</span>
                   <button onClick={() => act({ type: "takeFromLibrary", cardId: card.id, to: "hand" })}>To hand</button>
                   <button onClick={() => act({ type: "takeFromLibrary", cardId: card.id, to: "battlefield" })}>To battlefield</button>
+                  <button onClick={() => act({ type: "takeFromLibrary", cardId: card.id, to: "graveyard" })}>To graveyard</button>
+                  <button onClick={() => act({ type: "takeFromLibrary", cardId: card.id, to: "exile" })}>To exile</button>
                 </div>
               ))}
           </div>
@@ -669,6 +714,9 @@ export function TableApp({ code }: { code: string }) {
           onCmd={(key, delta) => act({ type: "adjustCommanderDamage", seat: me.seat, commanderKey: key, delta })}
           onTapMana={(card) => act({ type: "tap", cardId: card.id, tapped: !card.tapped })}
           onDraw={() => act({ type: "draw" })}
+          onPoison={(delta) => act({ type: "adjustPoison", seat: me.seat, delta })}
+          onMana={(color) => act({ type: "addMana", color, amount: 1 })}
+          onEmptyMana={() => act({ type: "emptyMana" })}
         />
         <div className="hand">
           {me.hand?.map((card) => (
@@ -678,9 +726,22 @@ export function TableApp({ code }: { code: string }) {
                 <button onClick={() => act({ type: "moveCard", cardId: card.id, to: "battlefield" })}>Battlefield</button>
                 <button onClick={() => act({ type: "moveCard", cardId: card.id, to: "graveyard" })}>Graveyard</button>
                 <button onClick={() => act({ type: "moveCard", cardId: card.id, to: "exile" })}>Exile</button>
+                <button onClick={() => act({ type: "revealFromHand", cardId: card.id })}>Reveal</button>
+                {me.revealed.some((shown) => shown.id === card.id) ? (
+                  <button onClick={() => act({ type: "clearReveal", cardId: card.id })}>Hide</button>
+                ) : null}
               </div>
             </div>
           ))}
+        </div>
+        <div className="manual">
+          <h3>Create a token</h3>
+          <div className="row wrap">
+            <input value={tokenName} onChange={(e) => setTokenName(e.target.value)} placeholder="Token name" />
+            <input value={tokenPower} onChange={(e) => setTokenPower(e.target.value)} placeholder="Power" style={{ width: "4rem" }} />
+            <input value={tokenToughness} onChange={(e) => setTokenToughness(e.target.value)} placeholder="Toughness" style={{ width: "4rem" }} />
+            <button onClick={() => act({ type: "createToken", name: tokenName, power: tokenPower, toughness: tokenToughness })}>Create token</button>
+          </div>
         </div>
         <div className="command-row">
           {me.command.map((card) => (
@@ -773,6 +834,10 @@ export function TableApp({ code }: { code: string }) {
           onMove={selected.owner === you || selected.controller === you ? (to) => act({ type: "moveCard", cardId: selected.id, to }) : undefined}
           onCounter={selected.owner === you || selected.controller === you ? (counter, amount) => act({ type: "addCounter", cardId: selected.id, counter, amount }) : undefined}
           onTap={selected.owner === you || selected.controller === you ? () => act({ type: "tap", cardId: selected.id, tapped: !selected.tapped }) : undefined}
+          onTop={selected.owner === you || selected.controller === you ? () => act({ type: "putOnTop", cardId: selected.id }) : undefined}
+          onTransform={selected.owner === you || selected.controller === you ? () => act({ type: "transform", cardId: selected.id }) : undefined}
+          counterName={counterName}
+          onCounterName={setCounterName}
         />
       ) : null}
     </main>
@@ -790,6 +855,9 @@ function PlayerBoard({
   onCmd,
   onTapMana,
   onDraw,
+  onPoison,
+  onMana,
+  onEmptyMana,
 }: {
   player: PublicPlayer;
   state: PublicState;
@@ -801,6 +869,9 @@ function PlayerBoard({
   onCmd: (key: string, delta: number) => void;
   onTapMana?: (card: PublicCard, color?: Color) => void;
   onDraw?: () => void;
+  onPoison?: (delta: number) => void;
+  onMana?: (color: Color) => void;
+  onEmptyMana?: () => void;
 }) {
   return (
     <article className={`board ${player.lost ? "lost" : ""} ${self ? "self" : ""} ${state.active === player.seat ? "active-turn" : ""}`}>
@@ -826,6 +897,21 @@ function PlayerBoard({
         ) : null}
       </div>
       <p>Hand {player.handCount} · Poison {player.poison} · GY {player.graveyard.length} · Exile {player.exile.length}</p>
+      {self ? (
+        <div className="row wrap">
+          <button onClick={() => onPoison?.(-1)}>- poison</button>
+          <button onClick={() => onPoison?.(1)}>+ poison</button>
+          {(["W", "U", "B", "R", "G", "C"] as Color[]).map((c) => (
+            <button key={c} onClick={() => onMana?.(c)}>+{c}</button>
+          ))}
+          <button onClick={() => onEmptyMana?.()}>Empty mana</button>
+        </div>
+      ) : null}
+      {player.revealed?.length ? (
+        <div className="zones">
+          <Zone title="Revealed from hand" cards={player.revealed} onSelect={onSelect} />
+        </div>
+      ) : null}
       <p className="mana">
         Mana W{player.mana.W} U{player.mana.U} B{player.mana.B} R{player.mana.R} G{player.mana.G} C{player.mana.C}
       </p>
@@ -834,6 +920,7 @@ function PlayerBoard({
           owner.command.concat(owner.battlefield.filter((c) => c.isCommander)).filter((c, i, arr) => arr.findIndex((x) => x.commanderKey === c.commanderKey) === i).map((c) => (
             <span key={`${player.seat}-${c.commanderKey}`}>
               {c.name}: {player.commanderDamage[c.commanderKey ?? ""] ?? 0}
+              {canOverride ? <button onClick={() => onCmd(c.commanderKey!, -1)}>-</button> : null}
               {canOverride ? <button onClick={() => onCmd(c.commanderKey!, 1)}>+</button> : null}
             </span>
           )),
@@ -957,18 +1044,23 @@ function CastControls({
   );
 }
 
+function isCustomToken(card: PublicCard): boolean {
+  return card.def?.layout === "token" && !card.def.image_png;
+}
+
 function CardTile({ card, onClick }: { card: PublicCard; onClick: () => void }) {
   const [failed, setFailed] = useState(false);
+  const textOnly = failed || isCustomToken(card);
   return (
     <button className={`card ${card.tapped ? "tapped" : ""}`} onClick={onClick} title={card.name}>
-      {failed ? (
+      {textOnly ? (
         <>
           <strong>{card.name}</strong>
-          <span>{card.def?.mana_cost || "—"}</span>
+          <span>{card.def?.power && card.def?.toughness ? `${card.def.power}/${card.def.toughness}` : card.def?.mana_cost || "—"}</span>
           <small>{card.def?.type_line}</small>
         </>
       ) : (
-        <img src={cardImageSrc(card)} alt={card.name} onError={() => setFailed(true)} />
+        <img src={cardImageSrc(card, card.transformed ? "back" : "front")} alt={card.name} onError={() => setFailed(true)} />
       )}
       {card.attacking !== null ? <small>Attacking seat {card.attacking + 1}</small> : null}
       {Object.entries(card.counters ?? {}).filter(([, n]) => n > 0).map(([kind, n]) => (
@@ -985,6 +1077,10 @@ function CardDetail({
   onPT,
   onCounter,
   onTap,
+  onTop,
+  onTransform,
+  counterName,
+  onCounterName,
 }: {
   card: PublicCard;
   onClose: () => void;
@@ -992,13 +1088,24 @@ function CardDetail({
   onPT?: (power: number, toughness: number) => void;
   onCounter?: (counter: string, amount: number) => void;
   onTap?: () => void;
+  onTop?: () => void;
+  onTransform?: () => void;
+  counterName?: string;
+  onCounterName?: (name: string) => void;
 }) {
   const plus = card.counters?.["+1/+1"] ?? 0;
   const minus = card.counters?.["-1/-1"] ?? 0;
   return (
     <aside className="detail">
       <button className="close" onClick={onClose}>Close</button>
-      <img className="detail-art" src={cardImageSrc(card)} alt={card.name} />
+      {isCustomToken(card) ? (
+        <div className="detail-art token-face">
+          <strong>{card.name}</strong>
+          <span>{card.def?.power} / {card.def?.toughness}</span>
+        </div>
+      ) : (
+        <img className="detail-art" src={cardImageSrc(card, card.transformed ? "back" : "front")} alt={card.name} />
+      )}
       {card.def?.image_png_back ? <img className="detail-art" src={cardImageSrc(card, "back")} alt={`${card.name} back`} /> : null}
       <h2>{card.name}</h2>
       <p>{card.def?.mana_cost} · {card.def?.type_line}</p>
@@ -1010,6 +1117,8 @@ function CardDetail({
       <pre>{card.def?.oracle_text || "No oracle text."}</pre>
       <p className="hint">Manual table. Move this card, tap it, and change its counters yourself.</p>
       {onTap ? <button onClick={onTap}>{card.tapped ? "Untap" : "Tap"}</button> : null}
+      {onTransform && (card.def?.image_png_back || card.def?.card_faces) ? <button onClick={onTransform}>{card.transformed ? "Show front" : "Transform"}</button> : null}
+      {onTop && !isCustomToken(card) ? <button onClick={onTop}>Put on top of library</button> : null}
       {onMove ? (
         <div className="row wrap">
           {(["hand", "battlefield", "graveyard", "exile", "command", "library"] as const).map((z) => (
@@ -1022,6 +1131,12 @@ function CardDetail({
           <button onClick={() => onCounter("+1/+1", 1)}>+1/+1 counter</button>
           <button onClick={() => onCounter("+1/+1", -1)}>Remove +1/+1</button>
           <button onClick={() => onCounter("-1/-1", 1)}>-1/-1 counter</button>
+          <button onClick={() => onCounter("-1/-1", -1)}>Remove -1/-1</button>
+          <button onClick={() => onCounter("loyalty", 1)}>+ loyalty</button>
+          <button onClick={() => onCounter("loyalty", -1)}>- loyalty</button>
+          <input value={counterName ?? ""} onChange={(e) => onCounterName?.(e.target.value)} placeholder="Counter name" />
+          <button onClick={() => onCounter(counterName || "counter", 1)}>Add named counter</button>
+          <button onClick={() => onCounter(counterName || "counter", -1)}>Remove named counter</button>
         </div>
       ) : null}
       {onPT ? (

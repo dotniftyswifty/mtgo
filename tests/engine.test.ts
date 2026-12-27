@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyAction, createLobby, addPlayer, loadDeckIntoPlayer } from "../src/lib/engine";
+import { publicState } from "../src/lib/view";
 import { parseManaCost, payMana, emptyMana } from "../src/lib/mana";
 import type { CardDef, GameState } from "../src/lib/types";
 
@@ -82,7 +83,7 @@ function started(players: 2 | 3 | 4): GameState {
   if (!start.ok) throw new Error("start failed");
   state = start.state;
   for (let n = 0; n < players; n++) {
-    const kept = applyAction(state, n, { type: "keepHand" });
+    const kept = applyAction(state, state.mulliganActor, { type: "keepHand" });
     assert.equal(kept.ok, true);
     if (kept.ok) state = kept.state;
   }
@@ -182,7 +183,10 @@ test("multiplayer first mulligan is free", () => {
   }
   assert.equal(state.players[first].mulligans, 1);
   assert.equal(state.players[first].needsBottom, 0);
-  assert.equal(state.players[first].keptHand, true);
+  assert.equal(state.players[first].keptHand, false);
+  assert.equal(state.status, "mulligan");
+  const secondMull = applyAction(state, first, { type: "mulligan" });
+  assert.equal(secondMull.ok, true);
 });
 
 test("20 commander damage does not lose, 21 does, and two commanders do not add", () => {
@@ -338,7 +342,7 @@ function startedCustom(defs: Record<string, CardDef>, cards: Array<{ name: strin
   if (!start.ok) throw new Error("start failed");
   state = start.state;
   for (let n = 0; n < 2; n++) {
-    const kept = applyAction(state, n, { type: "keepHand" });
+    const kept = applyAction(state, state.mulliganActor, { type: "keepHand" });
     assert.equal(kept.ok, true);
     if (kept.ok) state = kept.state;
   }
@@ -436,14 +440,19 @@ test("a check land enters untapped only when its condition is met", () => {
     "Giada, Font of Hope",
   );
   const active = state.active;
-  state = passUntilPhase(state, "main1", active);
+  state.phase = "main1";
+  state.priority = active;
+  state.stack = [];
   const crag = findNamed(state, active, "Rootbound Crag")!;
   if (!state.players[active].hand.some((c) => c.id === crag.id)) {
-    const moved = applyAction(state, 0, { type: "moveCard", cardId: crag.id, to: "hand", toSeat: active });
+    const moved = applyAction(state, active, { type: "moveCard", cardId: crag.id, to: "hand", toSeat: active });
+    assert.equal(moved.ok, true);
     if (moved.ok) state = moved.state;
+    state.phase = "main1";
+    state.priority = active;
   }
   const playedTapped = applyAction(state, active, { type: "playLand", cardId: state.players[active].hand.find((c) => c.name === "Rootbound Crag")!.id });
-  assert.equal(playedTapped.ok, true);
+  assert.equal(playedTapped.ok, true, playedTapped.ok ? "" : playedTapped.reason);
   if (playedTapped.ok) state = playedTapped.state;
   assert.equal(state.players[active].battlefield.find((c) => c.name === "Rootbound Crag")?.tapped, true);
 });
@@ -471,4 +480,66 @@ test("+1/+1 counters stay after cleanup and proliferate adds another", () => {
   assert.equal(proliferated.ok, true);
   if (proliferated.ok) state = proliferated.state;
   assert.equal(state.players[0].battlefield.find((c) => c.name === "Glory Seeker")!.counters["+1/+1"], 3);
+});
+
+test("mill moves the top library cards to the graveyard", () => {
+  let state = started(2);
+  const top = state.players[0].library[0];
+  const milled = applyAction(state, 0, { type: "mill", count: 1 });
+  assert.equal(milled.ok, true);
+  if (milled.ok) state = milled.state;
+  assert.equal(state.players[0].graveyard[0]?.id, top.id);
+});
+
+test("reveal shows a hand card to the other player", () => {
+  let state = started(2);
+  const card = state.players[0].hand[0];
+  const revealed = applyAction(state, 0, { type: "revealFromHand", cardId: card.id });
+  assert.equal(revealed.ok, true);
+  if (revealed.ok) state = revealed.state;
+  const view = publicState(state, 1);
+  assert.equal(view.players[0].hand, null);
+  assert.equal(view.players[0].revealed[0]?.id, card.id);
+});
+
+test("surveil can put a looked-at card into the graveyard", () => {
+  let state = started(2);
+  const top = state.players[0].library[0];
+  const looked = applyAction(state, 0, { type: "surveil", count: 1 });
+  assert.equal(looked.ok, true);
+  if (looked.ok) state = looked.state;
+  const finished = applyAction(state, 0, { type: "chooseSurveil", graveyardIds: [top.id] });
+  assert.equal(finished.ok, true);
+  if (finished.ok) state = finished.state;
+  assert.equal(state.players[0].graveyard.some((card) => card.id === top.id), true);
+});
+
+test("search can take a land and shuffle afterward", () => {
+  let state = started(2);
+  const land = state.players[0].library.find((card) => card.name === "Plains");
+  assert.ok(land);
+  const opened = applyAction(state, 0, { type: "startSearch" });
+  assert.equal(opened.ok, true);
+  if (opened.ok) state = opened.state;
+  const taken = applyAction(state, 0, { type: "takeFromLibrary", cardId: land!.id, to: "hand" });
+  assert.equal(taken.ok, true);
+  if (taken.ok) state = taken.state;
+  const closed = applyAction(state, 0, { type: "endSearch" });
+  assert.equal(closed.ok, true);
+  if (closed.ok) state = closed.state;
+  assert.equal(state.players[0].hand.some((card) => card.id === land!.id), true);
+  assert.equal(state.pendingLook, null);
+});
+
+test("a player can create a token and put a card on top of the library", () => {
+  let state = started(2);
+  const created = applyAction(state, 0, { type: "createToken", name: "Soldier", power: "1", toughness: "1" });
+  assert.equal(created.ok, true);
+  if (created.ok) state = created.state;
+  assert.equal(state.players[0].battlefield.some((card) => card.name === "Soldier"), true);
+  const handCard = state.players[0].hand[0];
+  const topped = applyAction(state, 0, { type: "putOnTop", cardId: handCard.id });
+  assert.equal(topped.ok, true);
+  if (topped.ok) state = topped.state;
+  assert.equal(state.players[0].library[0]?.id, handCard.id);
 });
