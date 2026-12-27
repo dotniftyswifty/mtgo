@@ -37,11 +37,7 @@ Prefab choices are official Commander preconstructed decks, including Counter Bl
 
 ## Rules
 
-The engine reads each card's oracle text and enforces Commander setup, turn structure, priority and the stack for casting and responding, one land per turn, mana payment, commander tax, summoning sickness, combat against a chosen opponent, flying and reach, menace, +1/+1 and -1/-1 counters, proliferate, lands and permanents that enter tapped, common enters-the-battlefield triggers, and templated spell effects such as draw, damage, destroy, exile, counter, scry, and library search. Fetch lands and other search abilities open a picker so you can choose a matching card from your library. Zones and loss from 0 life, 21 commander damage, poison, or an empty library are automatic.
-
-When a spell is cast it goes on the stack. Other players may respond with an instant or a card with flash before it resolves. A creature with flying can be blocked only by a creature with flying or reach. Creatures attack players, not other creatures.
-
-Unique card text is shown on the card. Only the host can use the remaining manual table tools. The table does not pretend to automate every card.
+The table is manual. There is no pass button and no automatic turn. Opening hands use keep or mulligan, including putting cards on the bottom. Each player can draw, mill, scry, surveil, reveal a card from hand, search the library for a land or another card and shuffle afterward, move cards between zones, put a card on top of the library, tap or untap, create tokens, transform a double-faced card, and add or change counters. Fetch lands and ramp spells can also open a picker of matching library cards, then shuffle.
 
 ## Tests
 

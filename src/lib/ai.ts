@@ -93,108 +93,17 @@ export function nextAiAction(state: GameState, seat: Seat): Action | null {
   }
 
   if (state.status !== "playing") return null;
-
-  if (state.pendingCommander?.seat === seat) {
-    return { type: "scoopCommander", cardId: state.pendingCommander.cardId, toCommand: true };
-  }
-  if (state.pendingLegend?.seat === seat) {
-    return { type: "chooseLegend", keepId: state.pendingLegend.cardIds[0] };
-  }
-  if (state.pendingEnter?.seat === seat) {
-    if (state.pendingEnter.kind === "payLife" && me.life > (state.pendingEnter.life ?? 2) + 10) {
-      return { type: "chooseEnter", payOrReveal: true };
-    }
-    if (state.pendingEnter.kind === "reveal") {
-      const reveal = me.hand.find((card) => {
-        const def = defOf(state, card.name);
-        return (state.pendingEnter?.types ?? []).some((type) => new RegExp(`\\b${type}\\b`, "i").test(`${card.name} ${def?.type_line ?? ""}`));
-      });
-      if (reveal) return { type: "chooseEnter", payOrReveal: true, revealId: reveal.id };
-    }
-    return { type: "chooseEnter", payOrReveal: false };
-  }
-  if (state.pendingScry?.seat === seat) {
-    return { type: "chooseScry", bottomIds: [] };
-  }
   if (state.pendingSearch?.seat === seat) {
     const matches = me.library.filter((card) => cardMatchesSearch(defOf(state, card.name), state.pendingSearch!.filter));
     return { type: "chooseSearch", cardIds: matches.slice(0, state.pendingSearch.max).map((card) => card.id) };
   }
-
-  if (state.phase === "blockers" && state.blockersNeeded.includes(seat) && !state.blockersDone.includes(seat)) {
-    const waiting = state.blockersNeeded.find((s) => !state.blockersDone.includes(s));
-    if (waiting !== seat) return null;
-    const attackers = state.players[state.active].battlefield.filter((card) => card.attacking === seat);
-    const used = new Set<string>();
-    const blocks: Array<{ cardId: string; attackerId: string }> = [];
-    for (const attacker of attackers) {
-      const aDef = defOf(state, attacker.name);
-      const menace = hasKeyword(aDef, "Menace");
-      const candidates = me.battlefield.filter((blocker) => {
-        if (used.has(blocker.id) || blocker.tapped) return false;
-        return !canBlockAttacker(defOf(state, blocker.name), aDef);
-      });
-      const needed = menace ? 2 : 1;
-      if (candidates.length < needed) continue;
-      for (const blocker of candidates.slice(0, needed)) {
-        used.add(blocker.id);
-        blocks.push({ cardId: blocker.id, attackerId: attacker.id });
-      }
-    }
-    return { type: "declareBlockers", blocks };
+  if (state.pendingLook?.seat === seat) {
+    return { type: "endSearch" };
   }
-
-  if (state.priority !== seat) return null;
-
-  if (state.phase === "attackers" && state.active === seat && !state.attackersDeclared) {
-    const defenders = livingOpponents(state, seat);
-    const target = [...defenders].sort((a, b) => a.life - b.life)[0];
-    const attacks = target
-      ? me.battlefield.filter((card) => canAttack(state, card)).map((card) => ({ cardId: card.id, defender: target.seat }))
-      : [];
-    return { type: "declareAttackers", attacks };
+  if (state.pendingSurveil?.seat === seat) {
+    return { type: "chooseSurveil", graveyardIds: [] };
   }
-
-  const main = state.phase === "main1" || state.phase === "main2";
-  if (main && state.active === seat && state.stack.length === 0) {
-    if (me.landsPlayed < 1 + me.extraLandDrops) {
-      const land = me.hand.find((card) => isLand(defOf(state, card.name)));
-      if (land) return { type: "playLand", cardId: land.id };
-    }
-    const spell = affordableSpell(state, me, "hand") ?? affordableSpell(state, me, "command");
-    if (spell) {
-      const targets = targetsFor(state, me, spell);
-      if (parseOracle(defOf(state, spell.name)).needsTarget && !targets?.length) {
-        // No legal target, skip this spell.
-      } else {
-        return { type: "cast", cardId: spell.id, from: me.command.some((card) => card.id === spell.id) ? "command" : "hand", targets };
-      }
-    }
-    const fetch = me.battlefield.find((card) => {
-      if (card.tapped) return false;
-      return parseOracle(defOf(state, card.name)).activated.some((ability) => ability.sacrificeSelf && (!ability.manaCost || canPay(me.mana, ability.manaCost, 0)));
-    });
-    if (fetch) {
-      const ability = parseOracle(defOf(state, fetch.name)).activated.find((item) => item.sacrificeSelf)!;
-      return { type: "activate", cardId: fetch.id, abilityId: ability.id };
-    }
-    const source = manaSources(state, me)[0];
-    const wantsMana =
-      me.hand.some((card) => !isLand(defOf(state, card.name))) || me.command.length > 0;
-    if (source && wantsMana) {
-      return { type: "tapForMana", cardId: source.id, color: chooseColor(source, state, me) };
-    }
-  } else if (state.stack.length && state.priority === seat) {
-    const instant = affordableSpell(state, me, "hand");
-    if (instant && (isInstant(defOf(state, instant.name)) || hasKeyword(defOf(state, instant.name), "Flash"))) {
-      const targets = targetsFor(state, me, instant);
-      if (!parseOracle(defOf(state, instant.name)).needsTarget || targets?.length) {
-        return { type: "cast", cardId: instant.id, from: "hand", targets };
-      }
-    }
-  }
-
-  return { type: "pass" };
+  return null;
 }
 
 export function advanceAi(state: GameState): GameState {

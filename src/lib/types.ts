@@ -58,6 +58,7 @@ export type CardInst = {
   powerMod: number;
   toughnessMod: number;
   counters: Record<string, number>;
+  transformed: boolean;
   attacking: Seat | null;
   blocking: string | null;
   isCommander: boolean;
@@ -93,6 +94,7 @@ export type PlayerState = {
   mulligans: number;
   mulliganDeclared: boolean;
   needsBottom: number;
+  revealed: string[];
   lost: boolean;
   lossReason: string | null;
 };
@@ -147,6 +149,15 @@ export type PendingSearch = {
   prompt: string;
 };
 
+export type PendingLook = {
+  seat: Seat;
+};
+
+export type PendingSurveil = {
+  seat: Seat;
+  cardIds: string[];
+};
+
 export type LogEntry = { t: number; text: string };
 
 export type GameState = {
@@ -176,6 +187,8 @@ export type GameState = {
   pendingEnter: PendingEnter | null;
   pendingScry: PendingScry | null;
   pendingSearch: PendingSearch | null;
+  pendingLook: PendingLook | null;
+  pendingSurveil: PendingSurveil | null;
   drawn: boolean;
   defs: Record<string, CardDef>;
 };
@@ -188,10 +201,11 @@ export type RoomRecord = {
 
 export type PublicCard = CardInst & { def: CardDef | null };
 
-export type PublicPlayer = Omit<PlayerState, "token" | "library" | "hand" | "battlefield" | "graveyard" | "exile" | "command"> & {
+export type PublicPlayer = Omit<PlayerState, "token" | "library" | "hand" | "battlefield" | "graveyard" | "exile" | "command" | "revealed"> & {
   libraryCount: number;
   handCount: number;
   hand: PublicCard[] | null;
+  revealed: PublicCard[];
   library: PublicCard[] | null;
   battlefield: PublicCard[];
   graveyard: PublicCard[];
@@ -205,6 +219,8 @@ export type PublicState = Omit<GameState, "players" | "stack" | "defs"> & {
   stack: Array<StackItem & { def: CardDef | null }>;
   scryCards: PublicCard[] | null;
   searchCards: PublicCard[] | null;
+  lookCards: PublicCard[] | null;
+  surveilCards: PublicCard[] | null;
   catalogHint: string;
   version: number;
 };
@@ -240,6 +256,19 @@ export type Action =
   | { type: "chooseScry"; bottomIds: string[] }
   | { type: "chooseSearch"; cardIds: string[]; destinations?: Array<"battlefield" | "hand"> }
   | { type: "activate"; cardId: string; abilityId: string }
+  | { type: "scry"; count?: number }
+  | { type: "startSearch" }
+  | { type: "takeFromLibrary"; cardId: string; to: "hand" | "battlefield" | "graveyard" | "exile" }
+  | { type: "endSearch" }
+  | { type: "mill"; count?: number; seat?: Seat }
+  | { type: "surveil"; count?: number }
+  | { type: "chooseSurveil"; graveyardIds: string[] }
+  | { type: "revealFromHand"; cardId: string }
+  | { type: "clearReveal"; cardId: string }
+  | { type: "createToken"; name: string; power: string; toughness: string }
+  | { type: "transform"; cardId: string }
+  | { type: "putOnTop"; cardId: string }
+  | { type: "untapAll" }
   | { type: "concede" }
   | { type: "scoopCommander"; cardId: string; toCommand: boolean };
 
