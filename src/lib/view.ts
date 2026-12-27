@@ -22,6 +22,7 @@ export function publicState(state: GameState, seat: Seat | null, version = 0): P
       libraryCount: p.library.length,
       handCount: p.hand.length,
       hand: self ? p.hand.map((c) => pubCard(c, state.defs)) : null,
+      revealed: p.hand.filter((c) => (p.revealed ?? []).includes(c.id)).map((c) => pubCard(c, state.defs)),
       library: null,
       battlefield: p.battlefield.map((c) => pubCard(c, state.defs)),
       graveyard: p.graveyard.map((c) => pubCard(c, state.defs)),
@@ -60,6 +61,13 @@ export function publicState(state: GameState, seat: Seat | null, version = 0): P
     seat !== null && state.pendingLook?.seat === seat
       ? state.players[seat].library.map((card) => pubCard(card, state.defs))
       : null;
+  const surveilCards =
+    seat !== null && state.pendingSurveil?.seat === seat
+      ? state.pendingSurveil.cardIds
+          .map((id) => state.players[seat].library.find((card) => card.id === id))
+          .filter((card): card is NonNullable<typeof card> => !!card)
+          .map((card) => pubCard(card, state.defs))
+      : null;
   return {
     ...rest,
     you: seat,
@@ -68,6 +76,7 @@ export function publicState(state: GameState, seat: Seat | null, version = 0): P
     scryCards,
     searchCards,
     lookCards,
+    surveilCards,
     catalogHint: "Card names, mana costs, types, oracle text, color identity, and power/toughness come from Scryfall.",
     version,
   };

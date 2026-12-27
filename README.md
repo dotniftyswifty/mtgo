@@ -37,7 +37,7 @@ Prefab choices are official Commander preconstructed decks, including Counter Bl
 
 ## Rules
 
-The table is manual. There is no pass button and no automatic turn. Each player draws, scries, moves their own cards to the battlefield, graveyard, or exile, taps permanents, and adds or changes counters. When a card lets you search your library, open Search library, take the card, and shuffle afterward. Opening hands still use keep or mulligan.
+The table is manual. There is no pass button and no automatic turn. Opening hands use keep or mulligan, including putting cards on the bottom. Each player can draw, mill, scry, surveil, reveal a card from hand, search the library for a land or another card and shuffle afterward, move cards between zones, put a card on top of the library, tap or untap, create tokens, transform a double-faced card, and add or change counters.
 
 ## Tests
 

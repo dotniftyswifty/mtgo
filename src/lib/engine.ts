@@ -151,6 +151,13 @@ function normalizeState(state: GameState): void {
   if (state.pendingScry === undefined) state.pendingScry = null;
   if (state.pendingSearch === undefined) state.pendingSearch = null;
   if (state.pendingLook === undefined) state.pendingLook = null;
+  if (state.pendingSurveil === undefined) state.pendingSurveil = null;
+  for (const p of state.players) {
+    if (!p.revealed) p.revealed = [];
+    for (const zone of [p.library, p.hand, p.battlefield, p.graveyard, p.exile, p.command]) {
+      for (const card of zone) if (card.transformed === undefined) card.transformed = false;
+    }
+  }
 }
 
 function counterCount(card: CardInst, kind: string): number {
@@ -757,6 +764,7 @@ export function createLobby(maxPlayers: 2 | 3 | 4, hostName: string, hostToken: 
     pendingScry: null,
     pendingSearch: null,
     pendingLook: null,
+    pendingSurveil: null,
     drawn: false,
     defs: {},
   };
@@ -790,6 +798,7 @@ export function blankPlayer(seat: Seat, name: string, token: string): PlayerStat
     mulligans: 0,
     mulliganDeclared: false,
     needsBottom: 0,
+    revealed: [],
     lost: false,
     lossReason: null,
   };
@@ -819,6 +828,7 @@ function makeCard(name: string, owner: Seat, commanderKey: string | null): CardI
     powerMod: 0,
     toughnessMod: 0,
     counters: {},
+    transformed: false,
     attacking: null,
     blocking: null,
     isCommander: !!commanderKey,
@@ -955,6 +965,9 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
   if (state.pendingLook && action.type !== "takeFromLibrary" && action.type !== "endSearch" && action.type !== "concede") {
     return { ok: false, reason: `${player(state, state.pendingLook.seat).name} must finish looking through their library.` };
   }
+  if (state.pendingSurveil && action.type !== "chooseSurveil" && action.type !== "concede") {
+    return { ok: false, reason: `${player(state, state.pendingSurveil.seat).name} must finish surveilling.` };
+  }
 
   if (action.type === "chooseEnter") {
     if (!state.pendingEnter || state.pendingEnter.seat !== seat) return { ok: false, reason: "No as-enters choice is waiting on you." };
@@ -981,6 +994,7 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
           return { ok: false, reason: "Reveal a matching card from your hand, or let the land enter tapped." };
         }
         found.card.tapped = false;
+        if (!me.revealed.includes(reveal.id)) me.revealed.push(reveal.id);
         log(state, `${me.name} reveals ${reveal.name}. ${found.card.name} enters untapped.`);
       } else {
         found.card.tapped = true;
@@ -989,6 +1003,20 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
     }
     state.pendingEnter = null;
     checkStateBased(state);
+    return { ok: true, state };
+  }
+
+  if (action.type === "chooseSurveil") {
+    if (!state.pendingSurveil || state.pendingSurveil.seat !== seat) return { ok: false, reason: "No surveil is waiting on you." };
+    const allowed = new Set(state.pendingSurveil.cardIds);
+    if (action.graveyardIds.some((id) => !allowed.has(id))) return { ok: false, reason: "Choose only among the surveilled cards." };
+    const grave = new Set(action.graveyardIds);
+    const kept = me.library.filter((card) => allowed.has(card.id) && !grave.has(card.id));
+    const sent = me.library.filter((card) => grave.has(card.id));
+    me.library = [...kept, ...me.library.filter((card) => !allowed.has(card.id))];
+    for (const card of sent) me.graveyard.push(card);
+    state.pendingSurveil = null;
+    log(state, `${me.name} finishes surveilling.`);
     return { ok: true, state };
   }
 
@@ -1076,6 +1104,7 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       return { ok: true, state };
     }
     if (state.mulliganStage !== "declare") return { ok: false, reason: "Finish putting mulligan cards on the bottom first." };
+    if (state.mulliganActor !== seat) return { ok: false, reason: `Waiting for ${player(state, state.mulliganActor).name} to keep or mulligan.` };
     if (me.keptHand || me.mulliganDeclared) return { ok: false, reason: "You already chose to keep or mulligan." };
     if (action.type === "keepHand") {
       me.keptHand = true;
@@ -1173,6 +1202,13 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       log(state, `${me.name} shuffles.`);
       return { ok: true, state };
     }
+    if (action.type === "untapAll") {
+      for (const card of me.battlefield) {
+        if (card.controller === seat) card.tapped = false;
+      }
+      log(state, `${me.name} untaps their permanents.`);
+      return { ok: true, state };
+    }
     if (action.type === "tap") {
       const found = findCard(state, action.cardId);
       if (!found || found.zone !== "battlefield") return { ok: false, reason: "Only permanents on the battlefield can be tapped or untapped." };
@@ -1202,6 +1238,84 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       me.library = shuffle(me.library);
       state.pendingLook = null;
       log(state, `${me.name} shuffles their library.`);
+      return { ok: true, state };
+    }
+    if (action.type === "mill") {
+      const targetSeat = action.seat ?? seat;
+      const target = player(state, targetSeat);
+      const count = Math.max(1, action.count ?? 1);
+      for (let i = 0; i < count; i++) {
+        const card = target.library.shift();
+        if (!card) break;
+        card.controller = targetSeat;
+        target.graveyard.push(card);
+      }
+      log(state, `${me.name} mills ${count} from ${target.name}'s library.`);
+      return { ok: true, state };
+    }
+    if (action.type === "surveil") {
+      const count = Math.max(1, action.count ?? 1);
+      const top = me.library.slice(0, count);
+      state.pendingSurveil = { seat, cardIds: top.map((card) => card.id) };
+      log(state, `${me.name} surveils ${top.length}.`);
+      return { ok: true, state };
+    }
+    if (action.type === "revealFromHand") {
+      const card = me.hand.find((item) => item.id === action.cardId);
+      if (!card) return { ok: false, reason: "That card is not in your hand." };
+      if (!me.revealed.includes(card.id)) me.revealed.push(card.id);
+      log(state, `${me.name} reveals ${card.name}.`);
+      return { ok: true, state };
+    }
+    if (action.type === "clearReveal") {
+      me.revealed = me.revealed.filter((id) => id !== action.cardId);
+      return { ok: true, state };
+    }
+    if (action.type === "createToken") {
+      const name = action.name.trim() || "Token";
+      if (!state.defs[name]) {
+        state.defs[name] = {
+          name,
+          mana_cost: "",
+          cmc: 0,
+          type_line: "Token Creature",
+          oracle_text: "",
+          colors: [],
+          color_identity: [],
+          power: action.power || "1",
+          toughness: action.toughness || "1",
+          loyalty: null,
+          keywords: [],
+          produced_mana: [],
+          layout: "token",
+          card_faces: null,
+        };
+      }
+      const token = makeCard(name, seat, null);
+      token.summoningSick = true;
+      me.battlefield.push(token);
+      log(state, `${me.name} creates a ${name} token.`);
+      return { ok: true, state };
+    }
+    if (action.type === "transform") {
+      const found = findCard(state, action.cardId);
+      if (!found || found.zone !== "battlefield") return { ok: false, reason: "Only a permanent on the battlefield can transform." };
+      if (found.card.controller !== seat && found.card.owner !== seat) return { ok: false, reason: "You can transform only a permanent you control." };
+      found.card.transformed = !found.card.transformed;
+      log(state, `${me.name} transforms ${found.card.name}.`);
+      return { ok: true, state };
+    }
+    if (action.type === "putOnTop") {
+      const found = findCard(state, action.cardId);
+      if (!found || found.index < 0) return { ok: false, reason: "Card not found." };
+      if (found.card.owner !== seat && found.card.controller !== seat) return { ok: false, reason: "You can move only cards you own or control." };
+      const moved = moveCardInternal(state, action.cardId, "library", found.card.owner);
+      if (moved) {
+        const owner = player(state, found.card.owner);
+        owner.library = owner.library.filter((card) => card.id !== moved.id);
+        owner.library.unshift(moved);
+      }
+      log(state, `${me.name} puts ${found.card.name} on top of the library.`);
       return { ok: true, state };
     }
     if (action.type === "addMana") {
