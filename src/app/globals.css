@@ -80,6 +80,14 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .card img { width: 100%; height: auto; display: block; border-radius: 10px; background: #0b1c16; }
 .card.tapped, .perm.tapped { transform: rotate(8deg); opacity: 0.8; }
 .hand-card, .perm { display: grid; gap: 0.25rem; }
+.zones { display: grid; gap: 0.7rem; }
+.battlefield-rows { display: grid; gap: 0.55rem; }
+.zone { border: 1px solid #2f5a48; border-radius: 12px; padding: 0.45rem 0.55rem 0.6rem; background: rgba(10, 28, 22, 0.45); }
+.zone h4 { margin: 0 0 0.4rem; color: var(--gold); font-size: 0.85rem; letter-spacing: 0.02em; }
+.zone-empty { margin: 0; color: var(--muted); font-size: 0.85rem; }
+.battlefield-rows .zone:last-child { background: rgba(18, 42, 28, 0.7); }
+.hand-card[draggable="true"], .perm[draggable="true"] { cursor: grab; }
+.hand-card[draggable="true"]:active, .perm[draggable="true"]:active { cursor: grabbing; }
 .center { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 0.8rem; }
 .banner { padding: 0.6rem 0.8rem; border-radius: 10px; }
 .banner.error { background: #4a2420; }

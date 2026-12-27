@@ -1243,6 +1243,21 @@ function applyActionInner(state: GameState, seat: Seat, action: Action): ActionR
       checkStateBased(state);
       return { ok: true, state };
     }
+    if (action.type === "reorderZone") {
+      const zone = me[action.zone];
+      if (action.cardIds.length !== zone.length) return { ok: false, reason: "Reorder every card in that zone." };
+      const byId = new Map(zone.map((card) => [card.id, card]));
+      const next = [];
+      const seen = new Set<string>();
+      for (const id of action.cardIds) {
+        const card = byId.get(id);
+        if (!card || seen.has(id)) return { ok: false, reason: "That order does not match the cards in the zone." };
+        seen.add(id);
+        next.push(card);
+      }
+      me[action.zone] = next;
+      return { ok: true, state };
+    }
     if (action.type === "moveCard") {
       const found = findCard(state, action.cardId);
       if (!found || found.index < 0) return { ok: false, reason: "Card not found." };
