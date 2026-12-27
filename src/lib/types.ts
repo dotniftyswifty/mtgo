@@ -132,6 +132,10 @@ export type PendingSearch = {
   tapped: boolean;
 };
 
+export type PendingLook = {
+  seat: Seat;
+};
+
 export type LogEntry = { t: number; text: string };
 
 export type GameState = {
@@ -161,6 +165,7 @@ export type GameState = {
   pendingEnter: PendingEnter | null;
   pendingScry: PendingScry | null;
   pendingSearch: PendingSearch | null;
+  pendingLook: PendingLook | null;
   drawn: boolean;
   defs: Record<string, CardDef>;
 };
@@ -190,6 +195,7 @@ export type PublicState = Omit<GameState, "players" | "stack" | "defs"> & {
   stack: Array<StackItem & { def: CardDef | null }>;
   scryCards: PublicCard[] | null;
   searchCards: PublicCard[] | null;
+  lookCards: PublicCard[] | null;
   catalogHint: string;
   version: number;
 };
@@ -223,6 +229,10 @@ export type Action =
   | { type: "proliferate"; cardIds: string[]; seats: Seat[] }
   | { type: "chooseEnter"; payOrReveal: boolean; revealId?: string }
   | { type: "chooseScry"; bottomIds: string[] }
+  | { type: "scry"; count?: number }
+  | { type: "startSearch" }
+  | { type: "takeFromLibrary"; cardId: string; to: "hand" | "battlefield" | "graveyard" | "exile" }
+  | { type: "endSearch" }
   | { type: "chooseSearch"; cardIds: string[] }
   | { type: "concede" }
   | { type: "scoopCommander"; cardId: string; toCommand: boolean };
