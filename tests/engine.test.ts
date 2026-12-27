@@ -105,6 +105,18 @@ test("after mulligans the table stays manual and does not draw automatically", (
   assert.equal(state.players[1].hand.length, 7);
 });
 
+test("a player can drag cards into a personal order", () => {
+  let state = started(2);
+  const hand = state.players[0].hand.map((card) => card.id);
+  const reversed = [...hand].reverse();
+  const ordered = applyAction(state, 0, { type: "reorderZone", zone: "hand", cardIds: reversed });
+  assert.equal(ordered.ok, true);
+  if (ordered.ok) state = ordered.state;
+  assert.deepEqual(state.players[0].hand.map((card) => card.id), reversed);
+  const denied = applyAction(state, 1, { type: "reorderZone", zone: "hand", cardIds: reversed });
+  assert.equal(denied.ok, false);
+});
+
 test("a player can draw, move a card, and change counters without passing", () => {
   let state = started(2);
   const before = state.players[1].hand.length;
@@ -546,11 +558,16 @@ test("Nature's Lore can find a Forest card and put it onto the battlefield", () 
     "Giada, Font of Hope",
   );
   const active = state.active;
-  state = passUntilPhase(state, "main1", active);
+  state.phase = "main1";
+  state.priority = active;
+  state.stack = [];
   const spell = findNamed(state, active, "Nature's Lore")!;
   if (!state.players[active].hand.some((c) => c.id === spell.id)) {
-    const moved = applyAction(state, 0, { type: "moveCard", cardId: spell.id, to: "hand", toSeat: active });
+    const moved = applyAction(state, active, { type: "moveCard", cardId: spell.id, to: "hand", toSeat: active });
+    assert.equal(moved.ok, true);
     if (moved.ok) state = moved.state;
+    state.phase = "main1";
+    state.priority = active;
   }
   state = putOnBattlefield(state, active, "Forest");
   state = putOnBattlefield(state, active, "Plains");

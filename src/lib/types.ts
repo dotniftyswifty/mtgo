@@ -269,6 +269,7 @@ export type Action =
   | { type: "transform"; cardId: string }
   | { type: "putOnTop"; cardId: string }
   | { type: "untapAll" }
+  | { type: "reorderZone"; zone: "hand" | "battlefield" | "graveyard" | "exile" | "command"; cardIds: string[] }
   | { type: "concede" }
   | { type: "scoopCommander"; cardId: string; toCommand: boolean };
 

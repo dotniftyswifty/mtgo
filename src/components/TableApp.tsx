@@ -20,6 +20,34 @@ function isLandCard(card: PublicCard): boolean {
   return !!card.def?.type_line.includes("Land");
 }
 
+function isCreatureCard(card: PublicCard): boolean {
+  return !!card.def?.type_line.includes("Creature");
+}
+
+function battlefieldRows(cards: PublicCard[]) {
+  const commanders = cards.filter((card) => card.isCommander);
+  const lands = cards.filter((card) => !card.isCommander && isLandCard(card));
+  const creatures = cards.filter((card) => !card.isCommander && !isLandCard(card) && isCreatureCard(card));
+  const others = cards.filter((card) => !card.isCommander && !isLandCard(card) && !isCreatureCard(card));
+  return { commanders, creatures, others, lands };
+}
+
+function reorderWithinBattlefield(all: PublicCard[], nextGroupIds: string[]): string[] {
+  const group = new Set(nextGroupIds);
+  const queue = [...nextGroupIds];
+  return all.map((card) => (group.has(card.id) ? queue.shift()! : card.id));
+}
+
+function moveCardBefore(ids: string[], fromId: string, toId: string): string[] | null {
+  const from = ids.indexOf(fromId);
+  const to = ids.indexOf(toId);
+  if (from < 0 || to < 0 || from === to) return null;
+  const next = ids.filter((id) => id !== fromId);
+  const insertAt = next.indexOf(toId);
+  next.splice(from < to ? insertAt + 1 : insertAt, 0, fromId);
+  return next;
+}
+
 function isInstantSpeed(card: PublicCard): boolean {
   const text = `${card.def?.type_line ?? ""} ${card.def?.oracle_text ?? ""} ${(card.def?.keywords ?? []).join(" ")}`;
   return /\bInstant\b/.test(card.def?.type_line ?? "") || /\bFlash\b/.test(text);
@@ -451,7 +479,7 @@ export function TableApp({ code }: { code: string }) {
       <section className="turn-banner yours">
         <p className="eyebrow">Manual play</p>
         <h2>You control your own cards</h2>
-        <p>Draw, mill, mulligan, scry, surveil, reveal a card from your hand, search your library for a land or any other card, then shuffle. Move cards, tap, and change counters yourself.</p>
+        <p>Draw, mill, mulligan, scry, surveil, reveal a card from your hand, search your library for a land or any other card, then shuffle. The battlefield is split into commander, creatures, other permanents, and lands below. Drag cards to arrange each row.</p>
       </section>
       {error ? <div className="banner error">{error}</div> : null}
       {state.pendingCommander && state.pendingCommander.seat === you ? (
@@ -738,10 +766,27 @@ export function TableApp({ code }: { code: string }) {
           onPoison={(delta) => act({ type: "adjustPoison", seat: me.seat, delta })}
           onMana={(color) => act({ type: "addMana", color, amount: 1 })}
           onEmptyMana={() => act({ type: "emptyMana" })}
+          onReorder={(zone, cardIds) => act({ type: "reorderZone", zone, cardIds })}
         />
         <div className="hand">
           {me.hand?.map((card) => (
-            <div key={card.id} className="hand-card">
+            <div
+              key={card.id}
+              className="hand-card"
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.setData("text/plain", card.id);
+                event.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                const fromId = event.dataTransfer.getData("text/plain");
+                const next = moveCardBefore((me.hand ?? []).map((item) => item.id), fromId, card.id);
+                if (!next) return;
+                act({ type: "reorderZone", zone: "hand", cardIds: next });
+              }}
+            >
               <CardTile card={card} onClick={() => setSelected(card)} />
               <div className="row wrap">
                 <button onClick={() => act({ type: "moveCard", cardId: card.id, to: "battlefield" })}>Battlefield</button>
@@ -774,7 +819,23 @@ export function TableApp({ code }: { code: string }) {
         </div>
         <div className="command-row">
           {me.command.map((card) => (
-            <div key={card.id} className="hand-card">
+            <div
+              key={card.id}
+              className="hand-card"
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.setData("text/plain", card.id);
+                event.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                const fromId = event.dataTransfer.getData("text/plain");
+                const next = moveCardBefore(me.command.map((item) => item.id), fromId, card.id);
+                if (!next) return;
+                act({ type: "reorderZone", zone: "command", cardIds: next });
+              }}
+            >
               <CardTile card={card} onClick={() => setSelected(card)} />
               <button onClick={() => act({ type: "moveCard", cardId: card.id, to: "battlefield" })}>Put onto battlefield</button>
             </div>
@@ -888,6 +949,7 @@ function PlayerBoard({
   onPoison,
   onMana,
   onEmptyMana,
+  onReorder,
 }: {
   player: PublicPlayer;
   state: PublicState;
@@ -903,6 +965,7 @@ function PlayerBoard({
   onPoison?: (delta: number) => void;
   onMana?: (color: Color) => void;
   onEmptyMana?: () => void;
+  onReorder?: (zone: "hand" | "battlefield" | "graveyard" | "exile" | "command", cardIds: string[]) => void;
 }) {
   return (
     <article className={`board ${player.lost ? "lost" : ""} ${self ? "self" : ""} ${state.active === player.seat ? "active-turn" : ""}`}>
@@ -958,10 +1021,25 @@ function PlayerBoard({
         )}
       </div>
       <div className="zones">
-        <Zone title="Command" cards={player.command} onSelect={onSelect} />
-        <Zone title="Battlefield" cards={player.battlefield} onSelect={onSelect} onTapMana={self ? onTapMana : undefined} onActivate={self ? onActivate : undefined} />
-        <Zone title="Graveyard" cards={player.graveyard} onSelect={onSelect} />
-        <Zone title="Exile" cards={player.exile} onSelect={onSelect} />
+        <Zone title="Command zone" cards={player.command} onSelect={onSelect} onReorder={self && onReorder ? (cardIds) => onReorder("command", cardIds) : undefined} />
+        <div className="battlefield-rows">
+          {(() => {
+            const rows = battlefieldRows(player.battlefield);
+            const reorderRow = self && onReorder
+              ? (cardIds: string[]) => onReorder("battlefield", reorderWithinBattlefield(player.battlefield, cardIds))
+              : undefined;
+            return (
+              <>
+                <Zone title="Commander" cards={rows.commanders} onSelect={onSelect} onTapMana={self ? onTapMana : undefined} onActivate={self ? onActivate : undefined} onReorder={reorderRow} empty="No commander on the battlefield" />
+                <Zone title="Creatures" cards={rows.creatures} onSelect={onSelect} onTapMana={self ? onTapMana : undefined} onActivate={self ? onActivate : undefined} onReorder={reorderRow} empty="No creatures" />
+                <Zone title="Artifacts, enchantments, and planeswalkers" cards={rows.others} onSelect={onSelect} onTapMana={self ? onTapMana : undefined} onActivate={self ? onActivate : undefined} onReorder={reorderRow} empty="None" />
+                <Zone title="Lands" cards={rows.lands} onSelect={onSelect} onTapMana={self ? onTapMana : undefined} onActivate={self ? onActivate : undefined} onReorder={reorderRow} empty="No lands" />
+              </>
+            );
+          })()}
+        </div>
+        <Zone title="Graveyard" cards={player.graveyard} onSelect={onSelect} onReorder={self && onReorder ? (cardIds) => onReorder("graveyard", cardIds) : undefined} />
+        <Zone title="Exile" cards={player.exile} onSelect={onSelect} onReorder={self && onReorder ? (cardIds) => onReorder("exile", cardIds) : undefined} />
       </div>
       {player.lost ? <p className="error">{player.lossReason}</p> : null}
     </article>
@@ -974,19 +1052,40 @@ function Zone({
   onSelect,
   onTapMana,
   onActivate,
+  onReorder,
+  empty,
 }: {
   title: string;
   cards: PublicCard[];
   onSelect: (card: PublicCard) => void;
   onTapMana?: (card: PublicCard, color?: Color) => void;
   onActivate?: (card: PublicCard, abilityId: string) => void;
+  onReorder?: (cardIds: string[]) => void;
+  empty?: string;
 }) {
   return (
     <div className="zone">
       <h4>{title}</h4>
       <div className="cards">
+        {cards.length === 0 && empty ? <p className="zone-empty">{empty}</p> : null}
         {cards.map((card) => (
-          <div key={card.id} className={`perm ${card.tapped ? "tapped" : ""}`}>
+          <div
+            key={card.id}
+            className={`perm ${card.tapped ? "tapped" : ""}`}
+            draggable={!!onReorder}
+            onDragStart={onReorder ? (event) => {
+              event.dataTransfer.setData("text/plain", card.id);
+              event.dataTransfer.effectAllowed = "move";
+            } : undefined}
+            onDragOver={onReorder ? (event) => event.preventDefault() : undefined}
+            onDrop={onReorder ? (event) => {
+              event.preventDefault();
+              const fromId = event.dataTransfer.getData("text/plain");
+              const next = moveCardBefore(cards.map((item) => item.id), fromId, card.id);
+              if (!next) return;
+              onReorder(next);
+            } : undefined}
+          >
             <CardTile card={card} onClick={() => onSelect(card)} />
             {onTapMana ? (
               <button onClick={() => onTapMana(card)}>{card.tapped ? "Untap" : "Tap"}</button>
