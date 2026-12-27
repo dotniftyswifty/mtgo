@@ -127,11 +127,26 @@ export type PendingScry = {
   cardIds: string[];
 };
 
+export type SearchFilter = {
+  basicLand?: boolean;
+  land?: boolean;
+  landTypes?: string[];
+  basicTypes?: string[];
+  gate?: boolean;
+  anyCard?: boolean;
+};
+
 export type PendingSearch = {
   seat: Seat;
+  max: number;
+  filter: SearchFilter;
   toBattlefield: number;
   toHand: number;
   tapped: boolean;
+  optional: boolean;
+  shareType: boolean;
+  untapIfLandsAtLeast?: number;
+  prompt: string;
 };
 
 export type PendingLook = {
@@ -239,6 +254,8 @@ export type Action =
   | { type: "proliferate"; cardIds: string[]; seats: Seat[] }
   | { type: "chooseEnter"; payOrReveal: boolean; revealId?: string }
   | { type: "chooseScry"; bottomIds: string[] }
+  | { type: "chooseSearch"; cardIds: string[]; destinations?: Array<"battlefield" | "hand"> }
+  | { type: "activate"; cardId: string; abilityId: string }
   | { type: "scry"; count?: number }
   | { type: "startSearch" }
   | { type: "takeFromLibrary"; cardId: string; to: "hand" | "battlefield" | "graveyard" | "exile" }
@@ -252,7 +269,6 @@ export type Action =
   | { type: "transform"; cardId: string }
   | { type: "putOnTop"; cardId: string }
   | { type: "untapAll" }
-  | { type: "chooseSearch"; cardIds: string[] }
   | { type: "concede" }
   | { type: "scoopCommander"; cardId: string; toCommand: boolean };
 

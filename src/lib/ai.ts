@@ -1,5 +1,5 @@
 import { canBlockAttacker, canPay, hasKeyword, isCreature, isInstant, isLand, manaAbilities } from "./mana";
-import { parseOracle } from "./oracle";
+import { cardMatchesSearch, parseOracle } from "./oracle";
 import type { Action, CardDef, CardInst, Color, GameState, PlayerState, Seat, SpellTarget } from "./types";
 
 function defOf(state: GameState, name: string): CardDef | null {
@@ -93,6 +93,16 @@ export function nextAiAction(state: GameState, seat: Seat): Action | null {
   }
 
   if (state.status !== "playing") return null;
+  if (state.pendingSearch?.seat === seat) {
+    const matches = me.library.filter((card) => cardMatchesSearch(defOf(state, card.name), state.pendingSearch!.filter));
+    return { type: "chooseSearch", cardIds: matches.slice(0, state.pendingSearch.max).map((card) => card.id) };
+  }
+  if (state.pendingLook?.seat === seat) {
+    return { type: "endSearch" };
+  }
+  if (state.pendingSurveil?.seat === seat) {
+    return { type: "chooseSurveil", graveyardIds: [] };
+  }
   return null;
 }
 

@@ -48,7 +48,8 @@ input, textarea, select { width: 100%; background: #0f241c; color: var(--ink); b
 .token-face { display: grid; place-items: center; gap: 0.35rem; min-height: 220px; background: #16382c; border: 1px solid #3d6b56; border-radius: 8px; }
 .card:not(:has(img)) { min-height: 188px; align-content: center; padding: 0.5rem; background: #16382c; border: 1px solid #3d6b56; border-radius: 10px; }
 .search-grid { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.search-card { width: 140px; display: grid; gap: 0.25rem; padding: 0.3rem; background: #16382c; border: 1px solid #3d6b56; border-radius: 8px; }
+.search-card { width: 140px; display: grid; gap: 0.25rem; padding: 0.3rem; background: #16382c; border: 1px solid #3d6b56; border-radius: 8px; cursor: pointer; }
+.search-card.on { outline: 2px solid var(--gold); }
 .search-card .card { width: 100%; }
 .topbar span { margin-left: 0.8rem; color: var(--muted); }
 .turn-banner { background: rgba(12, 36, 28, 0.92); border: 1px solid #2f5a48; border-radius: 16px; padding: 1rem 1.1rem; }

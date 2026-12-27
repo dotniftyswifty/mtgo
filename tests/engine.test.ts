@@ -457,6 +457,124 @@ test("a check land enters untapped only when its condition is met", () => {
   assert.equal(state.players[active].battlefield.find((c) => c.name === "Rootbound Crag")?.tapped, true);
 });
 
+test("Evolving Wilds searches a basic land onto the battlefield tapped", () => {
+  const wilds: CardDef = {
+    name: "Evolving Wilds",
+    mana_cost: "",
+    cmc: 0,
+    type_line: "Land",
+    oracle_text: "{T}, Sacrifice this land: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.",
+    colors: [],
+    color_identity: [],
+    power: null,
+    toughness: null,
+    loyalty: null,
+    keywords: [],
+    produced_mana: [],
+    layout: "normal",
+    card_faces: null,
+  };
+  let state = startedCustom(
+    { "Giada, Font of Hope": commander, Plains: plains, "Evolving Wilds": wilds },
+    [
+      { name: "Giada, Font of Hope", count: 1 },
+      { name: "Evolving Wilds", count: 1 },
+      { name: "Plains", count: 98 },
+    ],
+    "Giada, Font of Hope",
+  );
+  const active = state.active;
+  state = passUntilPhase(state, "main1", active);
+  state = putOnBattlefield(state, active, "Evolving Wilds");
+  const fetch = state.players[active].battlefield.find((c) => c.name === "Evolving Wilds")!;
+  const activated = applyAction(state, active, { type: "activate", cardId: fetch.id, abilityId: "act-0" });
+  assert.equal(activated.ok, true);
+  if (activated.ok) state = activated.state;
+  assert.ok(state.pendingSearch);
+  const basic = state.players[active].library.find((c) => c.name === "Plains");
+  assert.ok(basic);
+  const searched = applyAction(state, active, { type: "chooseSearch", cardIds: [basic!.id] });
+  assert.equal(searched.ok, true);
+  if (searched.ok) state = searched.state;
+  const found = state.players[active].battlefield.find((c) => c.name === "Plains" && c.id === basic!.id);
+  assert.ok(found);
+  assert.equal(found?.tapped, true);
+  assert.equal(state.players[active].graveyard.some((c) => c.name === "Evolving Wilds"), true);
+});
+
+test("Nature's Lore can find a Forest card and put it onto the battlefield", () => {
+  const lore: CardDef = {
+    name: "Nature's Lore",
+    mana_cost: "{1}{G}",
+    cmc: 2,
+    type_line: "Sorcery",
+    oracle_text: "Search your library for a Forest card, put that card onto the battlefield, then shuffle.",
+    colors: ["G"],
+    color_identity: ["G"],
+    power: null,
+    toughness: null,
+    loyalty: null,
+    keywords: [],
+    produced_mana: [],
+    layout: "normal",
+    card_faces: null,
+  };
+  const forest: CardDef = {
+    name: "Forest",
+    mana_cost: "",
+    cmc: 0,
+    type_line: "Basic Land — Forest",
+    oracle_text: "{T}: Add {G}.",
+    colors: [],
+    color_identity: ["G"],
+    power: null,
+    toughness: null,
+    loyalty: null,
+    keywords: [],
+    produced_mana: ["G"],
+    layout: "normal",
+    card_faces: null,
+  };
+  let state = startedCustom(
+    { "Giada, Font of Hope": commander, Plains: plains, Forest: forest, "Nature's Lore": lore },
+    [
+      { name: "Giada, Font of Hope", count: 1 },
+      { name: "Nature's Lore", count: 1 },
+      { name: "Forest", count: 10 },
+      { name: "Plains", count: 88 },
+    ],
+    "Giada, Font of Hope",
+  );
+  const active = state.active;
+  state = passUntilPhase(state, "main1", active);
+  const spell = findNamed(state, active, "Nature's Lore")!;
+  if (!state.players[active].hand.some((c) => c.id === spell.id)) {
+    const moved = applyAction(state, 0, { type: "moveCard", cardId: spell.id, to: "hand", toSeat: active });
+    if (moved.ok) state = moved.state;
+  }
+  state = putOnBattlefield(state, active, "Forest");
+  state = putOnBattlefield(state, active, "Plains");
+  for (const land of state.players[active].battlefield.filter((c) => (c.name === "Forest" || c.name === "Plains") && !c.tapped).slice(0, 2)) {
+    const tapped = applyAction(state, active, { type: "tapForMana", cardId: land.id });
+    assert.equal(tapped.ok, true);
+    if (tapped.ok) state = tapped.state;
+  }
+  const cast = applyAction(state, active, { type: "cast", cardId: state.players[active].hand.find((c) => c.name === "Nature's Lore")!.id, from: "hand" });
+  assert.equal(cast.ok, true);
+  if (cast.ok) state = cast.state;
+  for (let i = 0; i < 4 && state.stack.length; i++) {
+    const passed = applyAction(state, state.priority, { type: "pass" });
+    if (passed.ok) state = passed.state;
+  }
+  assert.ok(state.pendingSearch);
+  const forestCard = state.players[active].library.find((c) => c.name === "Forest");
+  assert.ok(forestCard);
+  const searched = applyAction(state, active, { type: "chooseSearch", cardIds: [forestCard!.id] });
+  assert.equal(searched.ok, true);
+  if (searched.ok) state = searched.state;
+  assert.equal(state.players[active].battlefield.some((c) => c.id === forestCard!.id), true);
+});
+
 test("+1/+1 counters stay after cleanup and proliferate adds another", () => {
   let state = started(2);
   state = putOnBattlefield(state, 0, "Glory Seeker");
